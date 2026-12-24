@@ -3,16 +3,26 @@ set -euo pipefail
 
 # Open a Herdr terminal (or workspace folder) in a standalone terminal window.
 # Usage:
-#   herdr-open-terminal --terminal <hc_addr> [--title <name>]
-#   herdr-open-terminal --folder <dir> [--title <name>]
+#   herdr-open-terminal --list
+#   herdr-open-terminal --terminal <hc_addr> [--title <name>] [--app <id>]
+#   herdr-open-terminal --folder <dir> [--title <name>] [--app <id>]
+#
+# Supported --app values (or HERDR_TERMINAL_APP):
+#   auto, ghostty, iterm, wezterm, kitty, alacritty, terminal
 
 HC_BIN="${HERDR_HC_BIN:-$HOME/.local/bin/hc}"
 TERMINAL_ID=""
 FOLDER=""
 TITLE="Herdr"
+APP_ARG=""
+LIST_MODE=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --list)
+      LIST_MODE=1
+      shift
+      ;;
     --terminal)
       TERMINAL_ID="${2:-}"
       shift 2
@@ -25,6 +35,10 @@ while [[ $# -gt 0 ]]; do
       TITLE="${2:-Herdr}"
       shift 2
       ;;
+    --app)
+      APP_ARG="${2:-}"
+      shift 2
+      ;;
     *)
       if [[ -z "$TERMINAL_ID" ]]; then
         TERMINAL_ID="$1"
@@ -34,13 +48,70 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+app_installed() {
+  case "$1" in
+    ghostty)   [[ -d "/Applications/Ghostty.app" || -d "$HOME/Applications/Ghostty.app" ]] ;;
+    iterm)     [[ -d "/Applications/iTerm.app" || -d "$HOME/Applications/iTerm.app" ]] ;;
+    wezterm)   [[ -d "/Applications/WezTerm.app" || -d "$HOME/Applications/WezTerm.app" ]] ;;
+    kitty)     [[ -d "/Applications/kitty.app" || -d "$HOME/Applications/kitty.app" ]] ;;
+    alacritty) [[ -d "/Applications/Alacritty.app" || -d "$HOME/Applications/Alacritty.app" ]] ;;
+    terminal)  [[ -d "/System/Applications/Utilities/Terminal.app" ]] ;;
+    *)         return 1 ;;
+  esac
+}
+
+detect_default_app() {
+  for candidate in ghostty iterm wezterm kitty alacritty terminal; do
+    if app_installed "$candidate"; then
+      echo "$candidate"
+      return 0
+    fi
+  done
+  echo "terminal"
+}
+
+if [[ "$LIST_MODE" -eq 1 ]]; then
+  default_app="$(detect_default_app)"
+  python3 - "$default_app" << 'PY'
+import json, os, sys
+default_app = sys.argv[1]
+candidates = [
+    ("ghostty", "Ghostty", ["/Applications/Ghostty.app", os.path.expanduser("~/Applications/Ghostty.app")]),
+    ("iterm", "iTerm2", ["/Applications/iTerm.app", os.path.expanduser("~/Applications/iTerm.app")]),
+    ("wezterm", "WezTerm", ["/Applications/WezTerm.app", os.path.expanduser("~/Applications/WezTerm.app")]),
+    ("kitty", "Kitty", ["/Applications/kitty.app", os.path.expanduser("~/Applications/kitty.app")]),
+    ("alacritty", "Alacritty", ["/Applications/Alacritty.app", os.path.expanduser("~/Applications/Alacritty.app")]),
+    ("terminal", "Terminal", ["/System/Applications/Utilities/Terminal.app"]),
+]
+installed = [{"id": cid, "label": label} for cid, label, paths in candidates if any(os.path.isdir(p) for p in paths)]
+default_label = next((c["label"] for c in installed if c["id"] == default_app), "Terminal")
+out = {
+    "default": default_app,
+    "defaultLabel": default_label,
+    "items": [{"id": "auto", "label": f"Auto ({default_label})"}] + installed,
+}
+print(json.dumps(out, ensure_ascii=False))
+PY
+  exit 0
+fi
+
 if [[ -z "$TERMINAL_ID" && -z "$FOLDER" ]]; then
-  echo "Usage: herdr-open-terminal --terminal <id> [--title <name>] | --folder <path>" >&2
+  echo "Usage: herdr-open-terminal --terminal <id> [--title <name>] [--app <id>] | --folder <path> | --list" >&2
   exit 1
 fi
 
 if [[ -n "$TERMINAL_ID" && ! -x "$HC_BIN" ]]; then
   echo "ERROR: hc binary not found at $HC_BIN" >&2
+  exit 1
+fi
+
+APP="${APP_ARG:-${HERDR_TERMINAL_APP:-auto}}"
+if [[ "$APP" == "auto" ]]; then
+  APP="$(detect_default_app)"
+fi
+
+if ! app_installed "$APP"; then
+  echo "ERROR: 선택한 터미널 앱($APP)이 이 Mac에 설치되어 있지 않습니다." >&2
   exit 1
 fi
 
@@ -60,6 +131,45 @@ open_ghostty() {
   fi
 }
 
+open_iterm() {
+  local cmd
+  if [[ -n "$TERMINAL_ID" ]]; then
+    printf -v cmd '%q attach %q' "$HC_BIN" "$TERMINAL_ID"
+  else
+    printf -v cmd 'cd %q && exec "${SHELL:-/bin/zsh}" -l' "$FOLDER"
+  fi
+  osascript -e 'on run argv' \
+    -e 'tell application "iTerm"' \
+    -e 'create window with default profile command (item 1 of argv)' \
+    -e 'activate' \
+    -e 'end tell' \
+    -e 'end run' "$cmd" >/dev/null
+}
+
+open_wezterm() {
+  if [[ -n "$TERMINAL_ID" ]]; then
+    open -na WezTerm.app --args start -- "$HC_BIN" attach "$TERMINAL_ID"
+  else
+    open -na WezTerm.app --args start --cwd "$FOLDER"
+  fi
+}
+
+open_kitty() {
+  if [[ -n "$TERMINAL_ID" ]]; then
+    open -na kitty.app --args --single-instance=no --title "$TITLE" "$HC_BIN" attach "$TERMINAL_ID"
+  else
+    open -na kitty.app --args --single-instance=no --title "$TITLE" --directory "$FOLDER"
+  fi
+}
+
+open_alacritty() {
+  if [[ -n "$TERMINAL_ID" ]]; then
+    open -na Alacritty.app --args --title "$TITLE" -e "$HC_BIN" attach "$TERMINAL_ID"
+  else
+    open -na Alacritty.app --args --title "$TITLE" --working-directory "$FOLDER"
+  fi
+}
+
 open_macos_terminal() {
   local cmd
   if [[ -n "$TERMINAL_ID" ]]; then
@@ -75,30 +185,21 @@ open_macos_terminal() {
     -e 'end run' "$cmd" >/dev/null
 }
 
-APP="${HERDR_TERMINAL_APP:-auto}"
-if [[ "$APP" == "auto" ]]; then
-  if [[ -d "/Applications/Ghostty.app" ]]; then
-    APP="ghostty"
-  else
-    APP="terminal"
-  fi
-fi
-
 case "$APP" in
-  ghostty)
-    open_ghostty
-    ;;
-  terminal)
-    open_macos_terminal
-    ;;
+  ghostty)   open_ghostty ;;
+  iterm)     open_iterm ;;
+  wezterm)   open_wezterm ;;
+  kitty)     open_kitty ;;
+  alacritty) open_alacritty ;;
+  terminal)  open_macos_terminal ;;
   *)
-    echo "ERROR: unsupported HERDR_TERMINAL_APP=$APP (use auto, ghostty, or terminal)" >&2
+    echo "ERROR: unsupported terminal app: $APP" >&2
     exit 1
     ;;
 esac
 
 if [[ -n "$TERMINAL_ID" ]]; then
-  echo "OK: ${TITLE} (${TERMINAL_ID})을 새 터미널 창으로 열었습니다."
+  echo "OK: ${TITLE} (${TERMINAL_ID})을 ${APP} 창으로 열었습니다."
 else
-  echo "OK: ${TITLE} 폴더를 새 터미널 창으로 열었습니다."
+  echo "OK: ${TITLE} 폴더를 ${APP} 창으로 열었습니다."
 fi

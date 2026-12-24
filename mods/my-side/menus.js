@@ -1,6 +1,6 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { closeOverlay, exec, home, keys, machines, notify, openOverlay, panes, props, run, setShared, shared, spaces, window } from "herdr";
+import { checking, closeOverlay, exec, home, keys, machines, notify, openOverlay, panes, props, run, setShared, shared, spaces, window } from "herdr";
 import { coreMachines, DEFAULT_COLOR, PALETTE, markFill, place } from "./spaces.js";
 
 export function formatShortcut(keys, mac) {
@@ -59,14 +59,35 @@ export class SidebarMenu {
     this.options = options;
     this.at = 0;
     this.colors = false;
+    this.pickTerminal = false;
+    this.terminals = [
+      { id: "auto", label: "Auto" },
+      { id: "ghostty", label: "Ghostty" },
+      { id: "iterm", label: "iTerm2" },
+      { id: "terminal", label: "Terminal" },
+    ];
     this.focus = cx.focus_handle();
     this.focus.focus();
+    this.scroll = ScrollHandle.new();
     if (options.menu !== "space") {
-      this.scroll = ScrollHandle.new();
       cx.spawn(async cx => {
         try { this.coreMachines = await coreMachines(); cx.notify(); } catch {}
       });
       return;
+    }
+    if (!checking()) {
+      cx.spawn(async cx => {
+        try {
+          const res = await exec(`${home()}/.local/bin/herdr-open-terminal`, ["--list"], { timeout: 5000 });
+          if (res.code === 0) {
+            const parsed = JSON.parse(res.stdout);
+            if (Array.isArray(parsed?.items) && parsed.items.length > 0) {
+              this.terminals = parsed.items;
+              cx.notify();
+            }
+          }
+        } catch {}
+      });
     }
     const space = spaces().find(s => s.id === options.space);
     const cwd = space && place(space, panes());
@@ -121,6 +142,8 @@ export class SidebarMenu {
         ...(action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }),
         props: { space: id, action } });
     } });
+    const termApp = shared("open-terminal.app") || "auto";
+    const termLabel = this.terminals.find(x => x.id === termApp)?.label ?? termApp;
     const openInTerminal = () => {
       const space = spaces().find(s => s.id === id);
       if (!space) { closeOverlay(props().overlay); return; }
@@ -133,8 +156,8 @@ export class SidebarMenu {
       )) ?? allPanes.find(p => tabIds.has(p.tab) && p.terminal);
       const title = space.name || "Herdr";
       const args = targetPane?.terminal
-        ? ["--terminal", targetPane.terminal, "--title", title]
-        : (!space.machine && space.folder ? ["--folder", space.folder, "--title", title] : null);
+        ? ["--terminal", targetPane.terminal, "--title", title, "--app", termApp]
+        : (!space.machine && space.folder ? ["--folder", space.folder, "--title", title, "--app", termApp] : null);
       if (!args) {
         notify({ title: "Open in Terminal", body: "이 워크스페이스에 연결할 터미널이 없습니다.", level: "warning", timeout: 4000 });
         closeOverlay(props().overlay);
@@ -152,11 +175,17 @@ export class SidebarMenu {
     return [
       command("Rename", "square-pen", "space.rename"),
       { label: "Open in Terminal", icon: "terminal", action: openInTerminal },
+      { label: "Terminal app", icon: "settings", hint: termLabel, action: () => { this.pickTerminal = !this.pickTerminal; if (this.pickTerminal) this.colors = false; } },
       ...(this.git ? [worktree("New worktree", "new"), worktree("Open worktree", "open")] : []),
       ...(this.git === "linked" ? [worktree("Remove worktree", "remove")] : []),
-      { label: "Color", icon: "circle-check", action: () => { this.colors = !this.colors; this.colorAt = -1; } },
+      { label: "Color", icon: "circle-check", action: () => { this.colors = !this.colors; this.colorAt = -1; if (this.colors) this.pickTerminal = false; } },
       { ...command("Close", "x", "space.close"), separated: true },
     ];
+  }
+
+  chooseTerminal(appId) {
+    setShared("open-terminal.app", appId);
+    this.pickTerminal = false;
   }
 
   chooseColor(token) {
@@ -168,11 +197,14 @@ export class SidebarMenu {
   render(t) {
     const menu = this.options.menu === "space" ? this.spaceItems() : this.machines();
     const selected = shared("space.colors")?.[this.options.space] ?? DEFAULT_COLOR;
+    const selectedTerm = shared("open-terminal.app") || "auto";
+    const needsScroll = Boolean(this.scroll) && (menu.length > 9 || this.pickTerminal);
     return v_flex().id("sheet-side-menu").track_focus(this.focus).w_full().min_h(0).p(5).bg(t.popover).text_size(12.8)
-      .when(Boolean(this.scroll) && menu.length > 9, el => el.h(300).overflow_y_scrollbar().mode("hover").track_scroll(this.scroll))
+      .when(needsScroll, el => el.h(328).overflow_y_scrollbar().mode("hover").track_scroll(this.scroll))
       .on_key_down((e, cx) => {
         if (e.key === "escape") {
           if (this.colors) { this.colors = false; this.colorAt = -1; }
+          else if (this.pickTerminal) { this.pickTerminal = false; }
           else closeOverlay(props().overlay);
         } else if (e.key === "up" || e.key === "down") {
           this.colorAt = -1;
@@ -191,6 +223,7 @@ export class SidebarMenu {
       })
       .children(menu.flatMap((item, i) => {
         const color = item.label === "Color";
+        const term = item.label === "Terminal app";
         const row = h_flex().id(`menu-item-${i}`).h(31).px(8).gap(9).rounded(7).items_center().flex_none()
           .text_color(t.foreground).when(i === this.at, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).cursor_pointer()
           .on_click((_e, cx) => {
@@ -202,8 +235,18 @@ export class SidebarMenu {
           .child(div().flex_1().truncate().child(item.label))
           .when(Boolean(item.hint), el => el.child(div().flex_none().text_size(11).text_color(t.dim).child(item.hint)))
           .when(item.checked, el => el.child(icon("check", 14)))
-          .when(color, el => el.child(icon(`chevron-${this.colors ? "down" : "right"}`, 11).text_color(t.dim)));
+          .when(color, el => el.child(icon(`chevron-${this.colors ? "down" : "right"}`, 11).text_color(t.dim)))
+          .when(term, el => el.child(icon(`chevron-${this.pickTerminal ? "down" : "right"}`, 11).text_color(t.dim)));
         if (item.separated) return [v_flex().flex_none().child(div().mx(7).my(4).h(1).bg(t.border)).child(row)];
+        if (term && this.pickTerminal) {
+          return [row, v_flex().pl(20).pr(4).py(2).gap(1).flex_none().children(this.terminals.map((opt) =>
+            h_flex().id(`term-opt-${opt.id}`).h(27).px(8).gap(8).rounded(6).items_center().cursor_pointer()
+              .text_size(12).text_color(opt.id === selectedTerm ? t.foreground : t.muted)
+              .hover(s => s.bg(t.hover).text_color(t.foreground))
+              .on_click((_e, cx) => { this.chooseTerminal(opt.id); cx.notify(); })
+              .child(div().flex_1().truncate().child(opt.label))
+              .when(opt.id === selectedTerm, el => el.child(icon("check", 13).text_color(t.accent)))))];
+        }
         if (!color || !this.colors) return [row];
         return [row, h_flex().h(33).px(6).gap(3).items_center().children(PALETTE.map(([token, name], j) =>
           h_flex().id(`swatch-${token}`).size(28).items_center().justify_center().rounded(5)
