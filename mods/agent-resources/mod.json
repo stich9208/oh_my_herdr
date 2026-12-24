@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "Agent Resources",
+  "overlay": { "kind": "dialog", "width": 620, "height": 0.75 },
+  "palette": [
+    { "title": "Agent Resources", "command": "mod.open", "args": { "name": "agent-resources" }, "group": "Usage", "words": "cpu memory ram agents processes" }
+  ]
+}

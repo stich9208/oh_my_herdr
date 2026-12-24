@@ -1,0 +1,23 @@
+# oh_my_herdr
+
+Herdr desktop app (`herdr-app`) shared layouts, custom mods, keybindings, and settings.
+
+## What is synced
+- `layouts/*.json` (e.g. `my-main.json`)
+- `mods/*` (custom mods)
+- `keys.json`
+- `settings.json`
+
+Machine-specific files (`view.json`, `window.json`, `shared.json`, `data/`, `telemetry/`, `herdr-app.sock`, `layouts/.state/`) are intentionally **not** synced.
+
+## Setup on a new Mac
+```bash
+git clone git@github-personal:stich9208/oh_my_herdr.git ~/oh_my_herdr
+~/oh_my_herdr/scripts/install.sh
+```
+
+## Bidirectional sync
+Click the **Sync** button in the bottom-left sidebar footer, or run:
+```bash
+herdr-sync
+```

@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO="${HERDR_SYNC_REPO:-$HOME/oh_my_herdr}"
+APP_HOME="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
+BRANCH="${HERDR_SYNC_BRANCH:-main}"
+
+if [[ ! -d "$REPO/.git" ]]; then
+  echo "ERROR: $REPO is not a git repository." >&2
+  exit 1
+fi
+
+cd "$REPO"
+
+# Ensure JSON files remain valid before committing
+validate_json() {
+  python3 - "$REPO" << 'PY'
+import glob, json, os, sys
+repo = sys.argv[1]
+files = []
+for f in ("keys.json", "settings.json"):
+    p = os.path.join(repo, f)
+    if os.path.isfile(p):
+        files.append(p)
+files.extend(glob.glob(os.path.join(repo, "layouts", "*.json")))
+for p in files:
+    with open(p, "r", encoding="utf-8") as fh:
+        json.load(fh)
+PY
+}
+
+# Re-adopt regular files if Herdr atomically replaced any symlinked JSON config
+adopt_replaced_file() {
+  local rel="$1"
+  local live="$APP_HOME/$rel"
+  local tracked="$REPO/$rel"
+  if [[ -f "$live" && ! -L "$live" && -f "$tracked" ]]; then
+    if ! cmp -s "$live" "$tracked"; then
+      cp "$live" "$tracked"
+      echo "INFO: adopted updated $rel"
+    fi
+    ln -sf "$tracked" "$live"
+  fi
+}
+
+adopt_replaced_file "keys.json"
+adopt_replaced_file "settings.json"
+for f in "$REPO"/layouts/*.json; do
+  [[ -f "$f" ]] || continue
+  adopt_replaced_file "layouts/$(basename "$f")"
+done
+
+validate_json
+
+host="$(scutil --get LocalHostName 2>/dev/null || hostname -s)"
+committed=0
+pushed=0
+pulled=0
+
+# Stage and commit local changes first
+git add -A
+if ! git diff --cached --quiet; then
+  git commit -m "sync(${host}): $(date '+%Y-%m-%d %H:%M:%S')" >/dev/null
+  committed=1
+fi
+
+# Fetch remote
+git fetch --quiet origin "$BRANCH"
+
+# Check ahead/behind counts
+counts="$(git rev-list --left-right --count "origin/$BRANCH...HEAD" 2>/dev/null || echo "0 0")"
+behind="$(awk '{print $1}' <<< "$counts")"
+ahead="$(awk '{print $2}' <<< "$counts")"
+
+if [[ "$behind" -gt 0 ]]; then
+  if ! git pull --rebase --quiet origin "$BRANCH"; then
+    git rebase --abort >/dev/null 2>&1 || true
+    echo "CONFLICT: 양쪽 PC에서 같은 파일이 수정되어 자동 병합에 실패했습니다. ~/oh_my_herdr 에서 확인해 주세요." >&2
+    exit 2
+  fi
+  pulled="$behind"
+  validate_json
+fi
+
+# Recompute ahead after possible rebase
+counts="$(git rev-list --left-right --count "origin/$BRANCH...HEAD" 2>/dev/null || echo "0 0")"
+ahead="$(awk '{print $2}' <<< "$counts")"
+
+if [[ "$ahead" -gt 0 ]]; then
+  git push --quiet origin "$BRANCH"
+  pushed="$ahead"
+fi
+
+# Ensure symlinks exist for any newly pulled mods/layouts
+"$REPO/scripts/install.sh" --links-only >/dev/null
+
+# Also ensure active layout is reloaded cleanly if there were updates
+if [[ "$pulled" -gt 0 && -x "$HOME/.local/bin/herdr-app" ]]; then
+  "$HOME/.local/bin/herdr-app" do layout.switch --name my-main >/dev/null 2>&1 || true
+fi
+
+if [[ "$pulled" -eq 0 && "$pushed" -eq 0 && "$committed" -eq 0 ]]; then
+  echo "OK: 이미 최신 상태입니다."
+elif [[ "$pulled" -gt 0 && "$pushed" -gt 0 ]]; then
+  echo "OK: 동기화 완료 (받기 ${pulled}건, 보내기 ${pushed}건)"
+elif [[ "$pushed" -gt 0 ]]; then
+  echo "OK: 변경사항 업로드 완료 (${pushed}건)"
+else
+  echo "OK: 최신 설정 적용 완료 (${pulled}건)"
+fi
