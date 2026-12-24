@@ -43,15 +43,17 @@ export function assign({ cores, totalMb, env, procs }, roots) {
   return { byAddress, totalMb };
 }
 
-export async function measure(addresses, pids) {
+// `machine`: null for this Mac. Its terminals are "t1" there and "<machine>/t1" here.
+export async function measure(machine, addresses, pids) {
+  const there = (a) => (machine ? a.slice(machine.length + 1) : a);
   const missing = addresses.filter((a) => !pids.has(a));
   await Promise.all(missing.map(async (a) => {
     try { const pid = JSON.parse((await hc(["get", a])).stdout).pid; if (pid) pids.set(a, pid); } catch {}
   }));
-  const r = await exec("sh", ["-c", SCRIPT], { timeout: 20_000 });
+  const r = await exec("sh", ["-c", SCRIPT], { on: machine, timeout: 20_000 });
   const read = parse(r.stdout);
   if (!read.procs.size) throw new Error(r.stderr || "No process list");
   // A restarted terminal has a new process: ask for it again next time.
   for (const [a, pid] of pids) if (!read.procs.has(pid)) pids.delete(a);
-  return assign(read, new Map([...pids].map(([a, pid]) => [pid, a])));
+  return assign(read, new Map([...pids].map(([a, pid]) => [pid, there(a)])));
 }

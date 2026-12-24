@@ -285,10 +285,10 @@ export default class Tabs extends View {
     const captionWidth = w?.buttons && compact ? 3 * 20 + 2 * 4 : captions;
     const tabRoom = rowWidth - left - right - restore - captionWidth - 28;
     // Keep room for the active tab before giving any of it to the panels.
-    const usage = shared(USAGE) ?? null;
-    const usageRows = usage?.rows ?? [];
-    const usageWidth = !usage ? 0 : usageRows.length > 1 ? 18 + usageRows.length * 56 : 200;
-    const usageIconWidth = !usage ? 0 : usageRows.length ? 18 + usageRows.length * 56 : 120;
+    const usage = shared(USAGE)?.stack ? shared(USAGE) : null;
+    const stackWidth = usage ? 18 + (usage.stack.length - 1) * 9 : 0;
+    const usageIconWidth = usage ? stackWidth + 60 : 0;
+    const usageWidth = usage ? usageIconWidth + usage.label.length * 7 + 6 + (usage.row?.pct == null ? 0 : 54) : 0;
     const panelWidths = (enabled.includes("files") ? 64 : 0) + (enabled.includes("changes") ? 56 : 0) + (enabled.includes("database") ? 100 : 0) + usageWidth;
     const iconWidths = enabled.length * 32 + usageIconWidth;
     const panelLabels = tabRoom >= 110 + panelWidths;
@@ -380,19 +380,20 @@ export default class Tabs extends View {
         .on_click((_e, cx) => { if (!this.dragged) this.choosePanel(space, on ? null : id, cx); }).child(svg(icon).size(14)).when(panelLabels, el => el.child(label));
     };
     const usageButton = () => {
-      const el = h_flex().id("usage-bar").h(28).px(9).gap(10).flex_none().items_center().rounded(7).text_size(12.5)
-        .hover(s => s.bg(t.hover)).accessibility_label("Agent usage")
-        .on_click(() => { if (!this.dragged) run("mod.open", { name: "agent-usage" }); });
-      if (!usageRows.length) return el.child(div().text_color(t.dim).child(usage.empty));
-      if (!this.drag?.moved) el.tooltip(usage.tip);
-      const pct = x => Math.max(0, Math.min(100, x));
-      return el.children(usageRows.map(x => h_flex().flex_none().gap(6).items_center()
-        .child((x.icon.tint ? svg(x.icon.path).text_color(t.foreground) : image(x.icon.path)).size(13).flex_none())
-        .when(usageRows.length === 1 && panelLabels, d => d.child(div().text_color(t.muted).child(x.label))
-          .when(x.pct !== null, d => d.child(div().relative().w(48).h(4).flex_none().rounded(2).bg(t.hover)
-            .child(div().absolute().left(0).top(0).h_full().w(`${pct(x.pct)}%`).rounded(2).bg(x.color))
-            .child(div().absolute().left(`${pct(x.even)}%`).top(-2).w(2).h(8).ml(-1).bg(x.old ? t.dim : t.foreground)))))
-        .child(div().font_semibold().text_color(x.old ? t.dim : t.foreground).child(x.pct === null ? "—" : `${x.pct}%`))));
+      const pct = x => Math.max(0, Math.min(100, x)), row = usage.row;
+      // The agent on screen is in front, the space's other agents peek out behind it.
+      const stack = div().relative().flex_none().w(stackWidth).h(18).children(usage.stack.map((icon, i) =>
+        div().absolute().top(0).left(i * 9).size(18).rounded(9).bg(t.chrome).flex().items_center().justify_center()
+          .child((icon.tint ? svg(icon.path).text_color(t.foreground) : image(icon.path)).size(13).flex_none().opacity(i ? 0.55 : 1))).reverse());
+      return h_flex().id("usage-bar").h(28).px(9).gap(6).flex_none().items_center().rounded(7).text_size(12.5)
+        .hover(s => s.bg(t.hover)).accessibility_label("Agent usage").when(!this.drag?.moved, el => el.tooltip(usage.tip))
+        .on_click(() => { if (!this.dragged) run("mod.open", { name: "agent-usage" }); })
+        .child(stack)
+        .when(panelLabels, el => el.child(div().flex_none().text_color(t.muted).child(usage.label)))
+        .when(panelLabels && row?.pct != null, el => el.child(div().relative().w(48).h(4).flex_none().rounded(2).bg(t.hover)
+          .child(div().absolute().left(0).top(0).h_full().w(`${pct(row.pct)}%`).rounded(2).bg(row.color))
+          .child(div().absolute().left(`${pct(row.even)}%`).top(-2).w(2).h(8).ml(-1).bg(row.old ? t.dim : t.foreground))))
+        .child(div().flex_none().font_semibold().text_color(!row || row.old ? t.dim : t.foreground).child(row?.pct == null ? "—" : `${row.pct}%`));
     };
     const topItem = {
       files: () => panelButton("files", "Files", "mods/files/file.svg"),

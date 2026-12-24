@@ -14,14 +14,17 @@
 //   reading()   the verdict, the rulers (one per limit) and the limit in focus
 //   headline()  one forecast per agent: its week, or Copilot's month
 //   rulers(), ruler(): one budget ruler a limit, all alike
-//   fit()       the layout for the dialog's size: charts side by side or tabbed, three lower
-//               columns or two, the year in one row or two, and the heights
+//   tabRow()    the three tabs: Limits (headline, rulers, charts), Usage (toolbar, bars,
+//               projects, middle, models, machines) and History (year)
+//   followFar() Antigravity's limits on each machine (top-feed.js)
+//   limitGroups() the rulers by the machine they were read on
+//   fit()       the layout of the tab shown, for the dialog's size
 //   charts()    one column per limit (Claude, Codex, then Copilot's month), or one with a switch
 //               when narrow (below WIDE_CHARTS, or WIDE_THREE with three): week() is the time
 //               chart, chartShapes() makes its shapes once per data version, agent and size;
 //               side() is that agent's Burning now and what 1% costs (Copilot's: credits or requests)
 //   toolbar()   the range tabs and the range's figures
-//   projects(), middle() (bars, biggest sessions), models() and machines(): the model groups
+//   bars(), projects(), middle() (biggest sessions), models() and machines(): the model groups
 //               and a machine with containers or plugin evals fold (folds); the Machines heading
 //               does not
 //   year()      the calendar, its records, the earlier weeks and Copilot's earlier months
@@ -44,7 +47,8 @@ import { prepare, importedViews, onlineViews, windowDigest, digestRows, weekView
 import { HOUR_MS, localMidnight, nextLocalMidnight, chartForecast, WEEK_MS } from "./pace.js";
 import { verdict, limitBlock, paceWords, levelColor, dayWord, clock, dur, dryAt, byDanger, widgetRows, shortWhen as whenShort } from "./limits.js";
 import { agentIcon } from "./usage-icon.js";
-import Glance, { publishLimits, DASHBOARD_LIMITS } from "./glance.js";
+import Glance, { publishLimits, DASHBOARD_LIMITS, CODEX_READ } from "./glance.js";
+import TopFeed, { READINGS } from "./top-feed.js";
 import * as alias from "./alias.js";
 import { collectorPath, runLocal } from "./local-run.js";
 import { prepareRemote, runRemote } from "./remote-run.js";
@@ -101,18 +105,23 @@ const GREEN = "#3fae6a";
 // Type, px at zoom 1: words in the app's UI font, every figure in MONO.
 const MONO = "Geist Mono";
 const LABEL = 11.5, BODY = 13, SECTION = 15, FIGURE = 20, HEADLINE = 22, HEADLINE_MIN = 15;
-const ROW_H_ = 20;
+const ROW_H_ = 24;
 const PAD = 24;
 const HEAD_H = 44;
+// The dialog's tabs, and their row's height.
+const TABS = [{ id: "limits", label: "Limits" }, { id: "usage", label: "Usage" }, { id: "history", label: "History" }];
+const TABS_H = 38;
+// A machine's name over its limits: its height, and the space above it.
+const MACHINE_H = 26, MACHINE_TOP = 26;
 // The verdict: its height, the colored bar at its left included.
 const HEADLINE_H = 64, STACKED_HEADLINE_H = 112, STACKED_NOTE_H = 52, HEADLINE_ROOM = 30;
 // A ruler: its name row, the bar, the ruler under it; the space between two.
-const NAME_H = 24, BAR_H = 20, TICKS_H = 14, RULER_GAP = 8;
+const NAME_H = 24, BAR_H = 20, TICKS_H = 14, RULER_GAP = 22;
 // An agent's windows share a row two by two while each ruler has PAIR_MIN px.
 const PAIR_GAP = 36, PAIR_MIN = 520;
 const RULER_H = NAME_H + 3 + BAR_H + 3 + TICKS_H;
 // The chart row: a chart's least and most height, the gap between two charts, a chart's title.
-const CHART_MIN = 120, CHART_MAX = 180, CHART_GAP = 36, CHART_TITLE = 20;
+const CHART_MIN = 120, CHART_MAX = 280, CHART_GAP = 36, CHART_TITLE = 20;
 // Burning now under each chart: its heading, then `lines` rows (burnLines()), the same for every agent.
 const burnH = (lines) => 10 + 20 + lines * ROW_H_;
 // The chart row's fixed part, without Burning now: its margins, a title.
@@ -121,19 +130,20 @@ const CHART_FIXED = 14 + 12 + CHART_TITLE + 6;
 const AXIS_W = 40, AXIS_B = 20, CHART_T = 6, CHART_R = 8;
 // Zone two: the toolbar, the columns' least and most height, the bars' height and the gutter for
 // their amounts.
-const TOOLBAR_H = 10 + 34, LOWER_MIN = 290, LOWER_MAX = 380, BARS_H = 100, BAR_GUTTER = 44;
+const TOOLBAR_H = 10 + 34, LOWER_MIN = 290, LOWER_MAX = 500, BARS_H = 130, BAR_GUTTER = 44;
+const BARS_TOP = 14, BARS_BOTTOM = 16;
 // Widths, px at zoom 1, below which the charts take turns, the lower zone has two columns and the
 // year two rows, and the toolbar leaves out the tokens' split.
 // WIDE_THREE: the three charts side by side, when three agents have a limit.
-const WIDE_CHARTS = 900, WIDE_THREE = 1200, THREE_COLUMNS = 1000, YEAR_ONE_ROW = 1000, TOOLBAR_SPLIT = 1060;
+const WIDE_CHARTS = 900, WIDE_THREE = 1200, THREE_COLUMNS = 1000;
 // The row grammar.
 const ROW_H = ROW_H_, TRACK_W = 44, TOK_W = 52, USD_W = 62, SHARE_W = 36, SPARK_W = 56, SPARK_H = 14;
 // The calendar: a cell's least and most pitch, the gap after a cell; the day labels; the year's
 // records column; the earlier weeks' bars (a bar's least and most pitch).
-const PITCH_MIN = 11, PITCH_MAX = 13, CELL_GAP = 2, YEAR_LABELS = 30, RECORDS_W = 200, YEAR_GAP = 36;
+const PITCH_MIN = 11, PITCH_MAX = 20, CELL_GAP = 2, YEAR_LABELS = 30, RECORDS_W = 280, YEAR_GAP = 36;
 // Earlier weeks: a row's height (two agents), the block's least width, the label and percentage
 // columns, and a bar's least pitch and most width (a bar is 0.7 of its pitch).
-const EARLIER_H = 28, EARLIER_W_MIN = 220, EARLIER_LABEL = 58, EARLIER_PCT = 30, EARLIER_PITCH_MIN = 6, EARLIER_BAR_MAX = 14;
+const EARLIER_H = 44, EARLIER_LABEL = 92, EARLIER_PCT = 30, EARLIER_PITCH_MIN = 6, EARLIER_BAR_MAX = 14;
 // A session row.
 const SESSION_H = 32, SESSION_GAP = 6;
 // A group's child rows in Models and Machines start here: under the header's name.
@@ -211,12 +221,62 @@ function dashboardWeeks(snapshot, online) {
   return weeks;
 }
 
+// A view with its last week among the earlier ones once that week is over.
+function finished(view, reading, now) {
+  const week = reading?.week;
+  if (!(week?.resets <= now) || week.pct == null || view.earlier.some((w) => w.resets === week.resets)) return view;
+  return { ...view, earlier: [...view.earlier, { resets: week.resets, peak: week.pct }].slice(-6) };
+}
+
+// Antigravity's readings, one an account: those whose weeks reset at the same moment are joined
+// under the first one's machine, with the newest figures.
+function agyAccounts(found) {
+  const kept = [];
+  for (const [machine, { data }] of found) {
+    const twin = kept.find((k) => {
+      const both = Object.keys(data).filter((g) => data[g].week && k.data[g]?.week);
+      return both.length > 0 && both.every((g) => Math.abs(data[g].week.resets - k.data[g].week.resets) < 60_000);
+    });
+    if (!twin) { kept.push({ machine, data: { ...data } }); continue; }
+    for (const [g, b] of Object.entries(data)) {
+      const a = twin.data[g];
+      if (!a) { twin.data[g] = b; continue; }
+      const peaks = new Map();
+      for (const w of [...(a.weeks ?? []), ...(b.weeks ?? [])]) peaks.set(w.resets, Math.max(w.peak, peaks.get(w.resets) ?? 0));
+      twin.data[g] = { ...(b.at > a.at ? b : a), weeks: [...peaks].map(([resets, peak]) => ({ resets, peak })).sort((x, y) => y.resets - x.resets) };
+    }
+  }
+  return kept;
+}
+
+// Claude's and Codex's limits: the newest reading is the main one. `from` is its machine, `far`
+// the views of the other machines' readings, unless they are of the same account.
+function farViews(docs, data, on, now) {
+  const from = {}, far = {};
+  for (const id of ["claude", "codex"]) {
+    if (!on.includes(id)) continue;
+    const all = docs.map(({ doc, machine }) => ({ machine, reading: doc?.limits?.[id] })).filter((x) => x.reading);
+    const main = all.reduce((a, x) => (!a || x.reading.at > a.reading.at ? x : a), null);
+    if (!main) continue;
+    from[id] = main.machine ?? "";
+    for (const { machine, reading } of all) {
+      if (machine === main.machine || (reading.acct && reading.acct === main.reading.acct)) continue;
+      const rows = data.rows.filter((x) => x.m === machine);
+      far[`q:${id}:@${machine ?? ""}`] = { ...finished(weekView({ ...data, rows, [id]: reading }, now, id), reading, now),
+        label: AGENTS[id], now, far: true, machine: machine ?? "" };
+    }
+  }
+  const agy = new Map();
+  for (const x of data.rows) if (x.from === "agy") agy.set(x.m ?? "", (agy.get(x.m ?? "") ?? 0) + (x.day > now - WEEK_MS ? x.T : 0));
+  return { from, far, agyOn: [...agy].sort((a, b) => b[1] - a[1]).map(([m]) => m) };
+}
+
 // Agy transcripts identify the agent, but do not say which limit a reply used.
 // One project list spans all the adjacent Agy charts.
 function activityColumns(ids) {
   const spans = new Map();
   for (const id of ids) {
-    const agent = id.startsWith("agy:") ? "agy" : id;
+    const agent = id.startsWith("agy:") ? "agy" : id.startsWith("q:codex:@") ? "codex" : id.startsWith("q:claude:@") ? "claude" : id;
     spans.set(agent, (spans.get(agent) ?? 0) + 1);
   }
   return spans;
@@ -443,6 +503,10 @@ export default class Usage extends View {
     this.projectsScroll = ScrollHandle.new();
     this.modelsScroll = ScrollHandle.new();
     this.range = "week";
+    this.tab = "limits";
+    this.agyFeed = new TopFeed(CODEX_READ);
+    this.farAgy = {};       // followFar(): views of the limits read apart from the scan
+    this.farSig = "[]";
     this.filter = null;
     this.focus = null;      // the weekly limit the chart shows: "claude", "codex", or null (the one most in danger)
     this.snap = null;       // what is shown: see collect()
@@ -506,6 +570,7 @@ export default class Usage extends View {
         } else if (c === "refresh") await this.collect(cx);
         // Not bound: a range, the names or a limit chosen from a shell, for a look at them.
         else if (RANGES.some((r) => r.id === c)) this.range = c;
+        else if (TABS.some((x) => x.id === c)) this.tab = c;
         else if (QUOTA_AGENT_IDS.includes(c)) this.focus = c;
         cx.notify();
       }
@@ -761,7 +826,7 @@ export default class Usage extends View {
         // Transcript rows do not identify a quota group. Do not charge every group for them.
         weeks.agy = Object.fromEntries(Object.entries(data.agy).map(([key, agy]) =>
           [key, weekView({ rows: [], agy }, now, id)]));
-      } else weeks[id] = weekView(data, now, id);
+      } else weeks[id] = id === "copilot" ? weekView(data, now, id) : finished(weekView(data, now, id), data[id], now);
     }
     const quotas = docs[0].doc.quotas ?? [];
     const imports = importedViews(data, quotas, prefs, now);
@@ -809,7 +874,7 @@ export default class Usage extends View {
     for (const w of views) { for (const k of w.top ?? []) used.add(k); for (const [k] of w.pts ?? []) used.add(k); }
     for (const k of codexRows?.keys ?? []) used.add(k);
     for (const r of Object.values(ranges)) { for (const p of r.projects) used.add(p.key); for (const s of r.biggest) used.add(s.p); }
-    const burn = data.hasRecent ? burning(data.recent, BURNING_MOST, activityColumns(Object.keys(drawn)).keys()) : null;
+    const burn = data.hasRecent ? burning(data.recent, BURNING_MOST, activityColumns([...Object.keys(drawn), "agy"]).keys()) : null;
     for (const b of Object.values(burn ?? {})) for (const x of b.rows) used.add(x.p);
     const projects = {};
     for (const k of used) if (data.projects[k]) projects[k] = data.projects[k];
@@ -825,7 +890,7 @@ export default class Usage extends View {
       acct: { claude: data.claude?.acct, codex: acct },
       codex: lx ? { at: lx.at, plan: lx.plan ?? null, primary: lx.primary ?? null, secondary: lx.secondary ?? null } : null,
       ...(codexRows && { codexRows }),
-      ranges, year, projects, machines: status,
+      ranges, year, projects, machines: status, ...farViews(docs, data, on, now),
       blocked: data.blocked, docker: data.docker, hasTop: data.top.length > 0, recent: burn, took, folds: this.folds,
     };
     if (!current()) return;
@@ -1071,9 +1136,29 @@ export default class Usage extends View {
     }
     if (e.modifiers?.control || e.modifiers?.alt || e.modifiers?.platform || e.modifiers?.shift) return;
     const i = ["1", "2", "3", "4"].indexOf(e.key);
-    if (i >= 0) { this.choose(RANGES[i].id, cx); cx.stop_propagation(); return; }
+    if (i >= 0) { this.tab = "usage"; this.choose(RANGES[i].id, cx); cx.stop_propagation(); return; }
+    if (e.key === "left" || e.key === "right") {
+      const at = TABS.findIndex((x) => x.id === this.tab) + (e.key === "right" ? 1 : -1);
+      cx.stop_propagation();
+      if (TABS[at]) this.show(TABS[at].id, cx);
+      return;
+    }
     if (e.key === "r") { cx.stop_propagation(); cx.spawn(async (cx) => this.collect(cx)); }
     if (e.key === "h") { cx.stop_propagation(); this.flipNames(); }
+  }
+
+  show(tab, cx) { this.tab = tab; this.hoverBar = this.hoverProject = this.hoverRuler = this.hoverDay = this.hoverWeek = null; cx.notify(); }
+
+  tabRow(t) {
+    return h_flex().flex_none().h(TABS_H).px(PAD).gap(24).items_center().border_b(1).border_color(t.border).children(TABS.map(({ id, label }) => {
+      const on = id === this.tab;
+      return div().id(`usage-tab-${id}`).h_full().flex().items_center().text_size(SECTION).cursor_pointer().border_b(2)
+        .tab_index(0).role("button").focus((st) => st.text_color(t.accent))
+        .border_color(on ? t.accent : t.popover).text_color(on ? t.foreground : t.muted)
+        .when(on, (d) => d.font_semibold())
+        .when(!on, (d) => d.hover((st) => st.text_color(t.foreground)))
+        .on_click((_e, cx) => this.show(id, cx)).child(label);
+    }));
   }
 
   zoom() { return Number(settings()?.zoom) || 1; }
@@ -1090,7 +1175,7 @@ export default class Usage extends View {
     const codex = this.codexSig === codexSig(prefs) ? this.codexViews : null;
     const saved = sameHidden(s, prefs) ? s?.imports : null;
     const imports = codex && prefs.codexSources.length ? withoutCodex(saved) : saved;
-    const weeks = { ...dashboardWeeks(s?.weeks, prefs.online), ...imports, ...codex, ...(prefs.copilotOnline && s?.accounts) };
+    const weeks = { ...dashboardWeeks(s?.weeks, prefs.online), ...imports, ...codex, ...(prefs.copilotOnline && s?.accounts), ...s?.far, ...this.farAgy };
     for (const id of Object.keys(weeks)) {
       weeks[id] = linkedViewAt(weeks[id], wallTime);
     }
@@ -1120,7 +1205,7 @@ export default class Usage extends View {
           scheduleKey: b.scheduled ? JSON.stringify(prefs.schedule) : null };
         weeks[agent] = w;
       }
-      verdicts.push({ agent, level: b.level, ...verdict(displayName(agent, w), b, w.burst, forecastAt) });
+      if (!w.far || b.level !== "ok") verdicts.push({ agent, level: b.level, ...verdict(displayName(agent, w), b, w.burst, forecastAt) });
       const pl = agent === "codex" ? plan(lx?.plan) : w.month && w.entitlement && (!w.source || w.tb != null) ? charge(w.entitlement, w.tb) : null;
       rulers.push({ id: `${agent}-week`, agent, week: true, name: windowName(agent, w), plan: pl, block: b, forecastAt, view: w });
     }
@@ -1153,16 +1238,16 @@ export default class Usage extends View {
     const five = lx && !weeks.codex?.fiveHour && codexFiveHour(slots, wallTime);
     for (const x of slots) {
       if (x?.windowMinutes === 300 && x !== five) continue;
-      if (!x || x.pct == null || !x.windowMinutes || x.windowMinutes >= 10080 || !current("codex", x.resets)) continue;
+      if (!x || x.pct == null || !x.windowMinutes || x.windowMinutes === 10080 || !current("codex", x.resets)) continue;
       const b = limitBlock(x.pct, x.resets, x.windowMinutes * 60_000, now, prefs.schedule);
-      if (b) rulers.push({ id: `codex-${x.windowMinutes}`, agent: "codex", week: false, name: x.windowMinutes === 300 ? "Codex 5 hours" : `Codex ${dur(x.windowMinutes * 60_000)}`, plan: null, block: b, windowMs: x.windowMinutes * 60_000 });
+      if (b) rulers.push({ id: `codex-${x.windowMinutes}`, agent: "codex", week: false, name: x.windowMinutes === 300 ? "Codex 5 hours" : x.windowMinutes > 10080 ? `Codex ${Math.round(x.windowMinutes / 1440)} days` : `Codex ${dur(x.windowMinutes * 60_000)}`, plan: x.windowMinutes > 10080 ? plan(lx.plan) : null, long: x.windowMinutes > 10080, block: b, windowMs: x.windowMinutes * 60_000 });
     }
-    const visible = id => prefs.hidden[id.startsWith("agy:") ? "agy" : id] !== true;
+    const visible = id => prefs.hidden[id.startsWith("agy:") ? "agy" : weeks[id]?.far ? id.split(":")[1] : id] !== true;
     const displayed = rulers.filter(r => visible(r.agent));
-    const waiting = ids.filter(id => visible(id) && resets.get(id) <= wallTime);
+    const waiting = ids.filter(id => visible(id) && resets.get(id) <= wallTime && !(weeks[id].far && resets.get(id) <= wallTime - WEEK_MS));
     const allHidden = !displayed.length && !waiting.length && resets.size > 0;
     for (const id of ids) if (!visible(id)) delete weeks[id];
-    const worst = byDanger(displayed.filter(r => r.week))[0]?.agent ?? Object.keys(weeks)[0] ?? "claude";
+    const worst = byDanger(displayed.filter(r => r.week && !r.view.far))[0]?.agent ?? Object.keys(weeks)[0] ?? "claude";
     this.memo = { key, expires, verdicts: verdicts.filter(v => visible(v.agent)), rulers: displayed, waiting, worst, weeks, allHidden };
     return this.memo;
   }
@@ -1280,6 +1365,7 @@ export default class Usage extends View {
       });
     if (!this.snap) return this.failed ? el : el.pb(12).child(div().text_color(t.muted).child("Reading transcripts…"));
     const { rulers, waiting, allHidden } = this.reading();
+    const groups = this.limitGroups(this.rulerW);
     if (!rulers.length && !waiting.length) {
       return el.child(h_flex().h(NAME_H + 12).items_center().gap(10).text_size(BODY).text_color(t.muted)
         .child(allHidden ? "Limits hidden" : "No limit reading yet")
@@ -1289,28 +1375,85 @@ export default class Usage extends View {
     }
     const W = this.rulerW;
     const half = W ? (W - PAIR_GAP) / 2 : null;
-    this.rulerRows(W).forEach((row, i) => {
-      let line;
-      if (row.length === 1) line = this.ruler(t, row[0], W);
-      else {
-        // One reading's age is said once a row: Copilot Free's two balances come from one reading.
-        const said = (r) => (r.balance ? ago(r.balance.at, Date.now()) : null);
-        const once = said(row[0]) !== null && said(row[0]) === said(row[1]);
-        line = h_flex().flex_none().items_start()
-          .child(this.ruler(t, row[0], half))
-          .child(this.ruler(t, row[1], half, once).ml(PAIR_GAP));
-      }
-      el.child(line.when(i > 0, (d) => d.mt(RULER_GAP)));
+    groups.list.forEach(({ machine, rows, waiting }, g) => {
+      const box = v_flex().flex_none().when(g > 0, (d) => d.mt(MACHINE_TOP));
+      if (groups.named) box.child(this.machineHead(t, machine));
+      rows.forEach((row, i) => {
+        let line;
+        if (row.length === 1) line = this.ruler(t, row[0], W && rows.some((x) => x.length > 1) ? half : W);
+        else {
+          // One reading's age is said once a row: Copilot Free's two balances come from one reading.
+          const said = (r) => (r.balance ? ago(r.balance.at, Date.now()) : null);
+          const once = said(row[0]) !== null && said(row[0]) === said(row[1]);
+          line = h_flex().flex_none().items_start()
+            .child(this.ruler(t, row[0], half))
+            .child(this.ruler(t, row[1], half, once).ml(PAIR_GAP));
+        }
+        box.child(line.when(i > 0, (d) => d.mt(RULER_GAP)));
+      });
+      for (const agent of waiting) box.child(this.quotaRow(t, agent, "Awaiting reading"));
+      el.child(box);
     });
-    for (const agent of waiting) el.child(this.quotaRow(t, agent, "Awaiting reading"));
     return el;
+  }
+
+  // Antigravity's limits, read apart from the scan on each machine that runs it.
+  followFar(cx) {
+    const prefs = quotaPrefs(shared), all = shared(READINGS) ?? {}, found = [];
+    if (!prefs.online && agentsOn(shared).includes("agy")) for (const { name, layout } of machines()) {
+      const key = name ?? "", saved = all[key]?.agy;
+      if (!saved && !this.snap?.agyOn?.includes(key)) continue;
+      if (name === null || layout === "ready") this.agyFeed.poll(cx, name, "agy");
+      if (saved?.data) found.push([key, saved]);
+    }
+    const order = this.snap?.agyOn ?? [], rank = (m) => (order.indexOf(m) + 1) || Infinity;
+    found.sort(([a], [b]) => (rank(a) === rank(b) ? 0 : rank(a) - rank(b)));
+    const sig = JSON.stringify(found.map(([key, { at }]) => [key, at]));
+    if (sig === this.farSig) return;
+    this.farSig = sig;
+    this.farAgy = {};
+    const now = Date.now();
+    for (const { machine, data } of agyAccounts(found)) for (const [key, agy] of visibleAgy(data)) {
+      this.farAgy[`agy:${machine}/${key}`] = { ...finished(weekView({ rows: [], agy }, now, "agy"), agy, now),
+        label: agy.label.replace(/^Agy /, ""), now, far: true, machine };
+    }
+    this.version++;
+    this.shapes.clear();
+  }
+
+  // The machine a limit was read on ("" is this one).
+  machineOf(id) { return this.reading().weeks[id]?.machine ?? this.snap?.from?.[id] ?? ""; }
+
+  // [machine, its items], this machine first.
+  byMachine(items, idOf) {
+    const by = new Map([["", []]]);
+    for (const x of items) {
+      const m = this.machineOf(idOf(x));
+      if (!by.has(m)) by.set(m, []);
+      by.get(m).push(x);
+    }
+    return [...by].filter(([, list]) => list.length);
+  }
+
+  // The rulers by machine: { machine, rows, waiting }, and whether the machines are named.
+  limitGroups(W) {
+    const { rulers, waiting } = this.reading();
+    const list = this.byMachine([...rulers, ...waiting], (x) => x.agent ?? x).map(([machine, xs]) => ({
+      machine, rows: this.rulerRows(W, xs.filter((x) => x.agent)), waiting: xs.filter((x) => !x.agent) }));
+    return { list, named: list.length > 1 || Boolean(list[0]?.machine) };
+  }
+
+  machineHead(t, machine) {
+    const off = machine && !machines().some((m) => m.name === machine && m.layout === "ready");
+    return h_flex().flex_none().h(MACHINE_H).gap(8).text_size(BODY).text_color(t.muted).child(this.machineName(machine))
+      .when(off, (d) => d.child(div().text_color(t.dim).child("not connected, last reading")));
   }
 
   // The rulers in rows: each agent's together, in the order of its first (a week, then its shorter
   // window; Copilot Free's Chat, then Completions), two to a row while each has PAIR_MIN px.
-  rulerRows(W) {
+  rulerRows(W, rulers) {
     const by = new Map();
-    for (const r of this.reading().rulers) {
+    for (const r of rulers) {
       if (!by.has(r.agent)) by.set(r.agent, []);
       by.get(r.agent).push(r);
     }
@@ -1381,7 +1524,7 @@ export default class Usage extends View {
     const endInside = endWords && (W ?? 0) - x(end) >= textW(endWords, LABEL) + 10;
     if (dryWords && !dryInside) row1.child(div().flex_none().whitespace_nowrap().text_size(BODY).text_color(dim ? t.dim : tone).child(dryWords));
     if (endWords && !endInside && W) row1.child(div().flex_none().whitespace_nowrap().text_size(BODY).text_color(t.muted).child(endWords));
-    row1.child(div().flex_none().whitespace_nowrap().text_size(BODY).text_color(dim ? t.dim : t.muted).child(out ? `until ${whenShort(b.resets, now)}` : `resets ${whenShort(b.resets, now)}`));
+    row1.child(div().flex_none().whitespace_nowrap().text_size(BODY).text_color(dim ? t.dim : t.muted).child(`${out ? "until" : "resets"} ${r.long ? date(b.resets) : whenShort(b.resets, now)}`));
     const el = v_flex().id(`usage-ruler-${r.id}`).flex_none().cursor_pointer()
       .on_click((_e, cx) => { this.focus = r.agent; cx.notify(); })
       .child(row1);
@@ -1465,8 +1608,8 @@ export default class Usage extends View {
     const b = r.block;
     const el = div().relative().w(W).h(TICKS_H).flex_none().mt(3);
     const start = b.start, end = b.resets;
-    if ((r.week || r.balance) && b.time) {
-      const month = Boolean(r.balance || r.view?.month);
+    if ((r.week || r.balance || r.long) && b.time) {
+      const month = Boolean(r.balance || r.long || r.view?.month);
       const at = (ms) => b.time.even(ms) / 100 * W;
       const today = localMidnight(now);
       for (let d = localMidnight(start); d < end; d = nextLocalMidnight(d)) {
@@ -1582,7 +1725,7 @@ export default class Usage extends View {
     const el = h_flex().gap(16).items_center().text_size(BODY);
     const list = this.weekly();
     const f = list.includes(this.focused()) ? this.focused() : list[0];
-    const label = id => windowName(id, this.reading().weeks[id]);
+    const label = id => windowName(id, this.reading().weeks[id]) + (this.machineOf(id) ? ` · ${this.machineName(this.machineOf(id))}` : "");
     const required = list.reduce((width, id) => width + textW(label(id), BODY) + 40, 260);
     if (required > (this.dims?.width ?? 1280)) {
       const i = list.indexOf(f);
@@ -1605,7 +1748,7 @@ export default class Usage extends View {
         .when(!on, (d) => d.hover((st) => st.text_color(t.foreground)))
         .on_click((_e, cx) => { this.focus = agent; cx.notify(); })
         .child(agentIcon(agent, 14))
-        .child(div().child(windowName(agent, this.reading().weeks[agent]))));
+        .child(div().child(label(agent))));
     }
     return el;
   }
@@ -1622,7 +1765,7 @@ export default class Usage extends View {
       // Include the gaps between the charts this list covers.
       activity.child(this.side(t, agent, lay.burn).min_w(0).flex_grow(span).flex_basis((span - 1) * CHART_GAP));
     }
-    return v_flex().flex_none().mt(14).mb(12).px(PAD).child(row).child(activity);
+    return v_flex().flex_none().mt(28).mb(12).px(PAD).child(row).child(activity);
   }
 
   // The last chart carries the note on breaks.
@@ -1799,7 +1942,7 @@ export default class Usage extends View {
     const el = v_flex().flex_none().h(burnH(lines)).pt(10);
     const head = h_flex().flex_none().h(20).gap(8).items_center()
       .child(div().text_size(BODY).font_semibold().child("Burning now"))
-      .child(div().text_size(LABEL).text_color(t.dim).child(agent === "agy" ? "last hour · all Agy groups" : "last hour"))
+      .child(div().text_size(LABEL).text_color(t.dim).child(agent === "agy" ? "last hour · Antigravity" : "last hour"))
       .child(div().flex_1());
     // What one percent of the limit costs at API prices, once there is enough to say; of
     // Copilot's, in its unit (its plan's, else what its calls were charged).
@@ -1874,7 +2017,7 @@ export default class Usage extends View {
 
   // The range tabs, the filter, the range's tokens (or the hovered bar's or project's), their
   // split, and the dollars at the right end.
-  toolbar(t, rv, range, lay) {
+  toolbar(t, rv, range) {
     const hb = this.hoverBar !== null && rv?.bars?.[this.hoverBar] ? rv.bars[this.hoverBar] : null;
     const hp = !hb && this.hoverProject && rv ? rv.projects.find((p) => p.key === this.hoverProject) : null;
     const line = h_flex().flex_none().h(34).px(PAD).gap(16).items_center().text_size(BODY).child(this.tabs(t));
@@ -1907,10 +2050,9 @@ export default class Usage extends View {
         const c = fig.prev.change, n = Math.round(Math.abs(c) * 100);
         big.child(div().ml(-5).mb(3).text_size(BODY).text_color(t.muted).child(n === 0 ? ", flat" : `, ${c > 0 ? "up" : "down"} ${n}%`));
       }
-      line.child(big);
       const [i, o, w, r] = fig.tok;
-      const part = (v, words) => h_flex().gap(4).child(div().font_family(MONO).child(tokens(v))).child(div().text_color(t.muted).child(words));
-      if (lay.W >= TOOLBAR_SPLIT) line.child(h_flex().gap(12).items_center().text_size(12).child(part(i, "input")).child(part(o, "output")).child(part(w, "cache write")).child(part(r, "cache read")));
+      big.id("usage-total").tooltip(`${tokens(i)} input\n${tokens(o)} output\n${tokens(w)} cache write\n${tokens(r)} cache read`);
+      line.child(big);
     } else if (rv?.empty) line.child(div().text_color(t.muted).child(range.empty));
     line.child(div().flex_1());
     if (fig && fig.cost > 0) {
@@ -2038,18 +2180,16 @@ export default class Usage extends View {
       .child(list);
   }
 
-  // The range's bars, then its biggest sessions.
+  // The range's biggest sessions.
   middle(t, rv, lay) {
     const el = v_flex().id("usage-middle").w(lay.three ? "36%" : "50%").min_w(0).h_full().pl(16).pr(lay.three ? 16 : PAD).pt(14).overflow_hidden();
     if (!rv) return el;
-    el.child(this.bars(t, rv));
     if (this.snap?.hasTop) {
-      el.child(div().h(12).flex_none());
       // "All" has no sessions older than the collector's 31 days.
       el.child(this.title(rv.id === "all" ? "Biggest sessions, last 31 days" : "Biggest sessions", null, t));
       if (!rv.biggest?.length) el.child(div().h(ROW_H).text_size(BODY).text_color(t.dim).child("None in this range"));
       // As many whole rows as the column holds under the bars, SESSION_GAP apart.
-      const left = lay.lower - 14 - (BARS_H + 16 + (rv.older ? 19 : 0)) - 12 - 28 - 4;
+      const left = lay.lower - 14 - 28 - 12;
       const room = Math.floor((left + SESSION_GAP) / (SESSION_H + SESSION_GAP));
       const now = Date.now();
       const today = localMidnight(now), yesterday = localMidnight(today - 12 * HOUR_MS);
@@ -2249,8 +2389,18 @@ export default class Usage extends View {
       .when(pinned, (d) => d.pt(10).pb(10).border_t(1).border_color(t.border))
       .when(!pinned, (d) => d.w("50%").min_w(0).pl(16).pr(PAD).pt(14));
     const ms = rv?.machines ?? [];
-    el.child(this.title("Machines", null, t));
-    if (!rv) return el;
+    const head = this.title("Machines", null, t);
+    if (!rv) return el.child(head);
+    const unread = this.dockerWarnings().map(([m, v]) => `${this.machineName(m)}: ${v === "timeout" ? "Docker did not answer" : `Docker failed: ${v}`}`);
+    if (!unread.length && this.snap.blocked) unread.push("OrbStack did not answer");
+    if (unread.length) {
+      head.child(div().id("usage-docker").flex_none().text_size(LABEL).text_color(t.dim).cursor_pointer()
+        .tab_index(0).role("button").focus((st) => st.border_1().border_color(t.accent))
+        .hover((st) => st.text_color(t.foreground))
+        .tooltip([...unread, "Click to open the devcontainer settings"].join("\n"))
+        .on_click(() => this.openSettings("collection", { setup: "devcontainers" })).child("containers not read"));
+    }
+    el.child(head);
     const topM = Math.max(...ms.map((m) => m.T), 1);
     const seen = new Set();
     ms.forEach((m) => {
@@ -2286,26 +2436,6 @@ export default class Usage extends View {
       el.child(h_flex().flex_none().h(ROW_H).gap(10).pl(CHILD).items_center().text_size(BODY)
         .child(div().flex_1().truncate().font_semibold().child(this.machineName(st.name)))
         .child(div().text_color(t.dim).child(st.pending ? "reading…" : st.ok ? "idle" : "unreachable")));
-    }
-    // Docker or OrbStack did not answer: no dev container was read there. One line each, the
-    // whole error on hover: pinned under the models (three columns), a wrapped error took the
-    // column's height and left the models list none (Docker Desktop's error on Windows, which
-    // names its pipe, was five lines there).
-    const docker = this.dockerWarnings();
-    docker.forEach(([m, v], i) => {
-      const said = `${this.machineName(m)}: ${v === "timeout" ? "Docker did not answer" : `Docker failed: ${v}`}`;
-      el.child(div().id(`usage-docker-${i}`).flex_none().min_w(0).truncate().text_size(LABEL).text_color(t.dim).mt(2).tooltip(said).child(said));
-    });
-    if (!docker.length && this.snap.blocked) el.child(div().flex_none().truncate().text_size(LABEL).text_color(t.dim).mt(2).child("OrbStack did not answer"));
-    if (docker.length || this.snap.blocked) {
-      el.child(h_flex().flex_none().min_w(0).mt(4).gap(6).items_center().text_size(LABEL)
-        .child(div().id("usage-devcontainers-hint").min_w(0).truncate().text_color(t.muted)
-          .tooltip("Don’t use devcontainers for Claude Code or Codex? Turn off Collect devcontainer usage in Agent Usage Settings → Collection.")
-          .child("No devcontainers?"))
-        .child(div().id("usage-open-settings").tab_index(0).role("button").focus(s => s.border_1().border_color(t.accent)).flex_none().text_color(t.accent).cursor_pointer()
-          .hover(s => s.text_color(t.foreground))
-          .on_click(() => this.openSettings("collection", { setup: "devcontainers" }))
-          .child("Open settings")));
     }
     if (rv.sub !== null && rv.sub !== undefined) {
       el.child(h_flex().flex_none().mt(4).text_size(BODY).text_color(t.muted)
@@ -2360,7 +2490,7 @@ export default class Usage extends View {
   // right edge. Narrow: the calendar, then the records and the earlier weeks under it.
   year(t, lay) {
     const y = this.snap?.year;
-    const el = v_flex().flex_none().px(PAD).pt(10).pb(10).border_t(1).border_color(t.border).id("usage-year");
+    const el = v_flex().flex_none().px(PAD).pt(20).pb(16).id("usage-year");
     if (!y) return el;
     const pitch = lay.pitch, cell = pitch - CELL_GAP;
     const split = y.split ?? null;
@@ -2389,7 +2519,7 @@ export default class Usage extends View {
     cal.child(months).child(h_flex().items_start().child(days).child(cells));
     cal.child(h_flex().mt(5).ml(YEAR_LABELS).w(gridW).h(14).gap(12).items_center()
       .child(div().flex_1().min_w(0).truncate().text_size(LABEL).text_color(t.dim).child(this.hoverDay !== null ? this.dayWords(y, this.hoverDay) : y.caption))
-      .child(this.heatKey(t, cell)));
+      .child(this.heatKey(t, PITCH_MIN - CELL_GAP)));
     // The title and the records.
     const rec = y.records;
     const groups = this.earlierGroups(), monthGroups = this.earlierMonths();
@@ -2416,7 +2546,12 @@ export default class Usage extends View {
       // longer row, so the rows' weeks line up from the newest.
       const most = Math.min(Math.max(...groups.map(([, e]) => e.length)), Math.floor(areaW / EARLIER_PITCH_MIN));
       const pitch = Math.min(areaW / most, EARLIER_BAR_MAX / 0.7);
-      groups.forEach(([agent, earlier], i) => ew.child(this.earlierWeeks(t, agent, earlier.slice(-most), h, pitch).when(i > 0, (d) => d.mt(8))));
+      const sets = this.byMachine(groups, ([agent]) => agent);
+      const named = sets.length > 1 || Boolean(sets[0][0]);
+      sets.forEach(([machine, list], g) => {
+        if (named) ew.child(this.machineHead(t, machine).when(g > 0, (d) => d.mt(20)));
+        list.forEach(([agent, earlier], i) => ew.child(this.earlierWeeks(t, agent, earlier.slice(-most), h, pitch).when(i > 0, (d) => d.mt(12))));
+      });
     }
     // Copilot's months: a title and a row of their own, not lined up with the weeks.
     if (monthGroups.length) {
@@ -2429,12 +2564,7 @@ export default class Usage extends View {
     // The week or month under the pointer, on a line of its own under the bars: always there, so
     // nothing moves, and what is longer than the column goes on to a second line, never cut.
     if (ew) ew.child(div().mt(5).min_h(14).line_height("14px").text_size(LABEL).text_color(t.dim).child(this.earlierWords(groups.length)));
-    if (lay.yearOne) {
-      const row = h_flex().items_start().gap(YEAR_GAP).child(cal).child(recs);
-      if (ew) row.child(ew);
-      return el.child(row);
-    }
-    const under = h_flex().mt(14).items_start().gap(YEAR_GAP).child(recs);
+    const under = h_flex().mt(32).items_start().gap(YEAR_GAP).child(recs);
     if (ew) under.child(ew);
     return el.child(cal).child(under);
   }
@@ -2468,7 +2598,7 @@ export default class Usage extends View {
     const last = shown[shown.length - 1];
     return h_flex().h(h).items_end().text_size(LABEL)
       .child(h_flex().w(EARLIER_LABEL).flex_none().gap(6).items_center().text_color(t.muted).child(agentIcon(agent, 12)).child(div().min_w(0).truncate().id(`earlier-name-${agent}`).tooltip(displayName(agent, this.reading().weeks[agent])).child(displayName(agent, this.reading().weeks[agent]))))
-      .child(div().flex_1().min_w(8))
+      .child(div().w(8).flex_none())
       .child(area)
       .child(div().w(EARLIER_PCT).ml(6).flex_none().text_right().text_color(t.dim).font_family(MONO).child(`${Math.round(last.peak)}%`));
   }
@@ -2496,56 +2626,34 @@ export default class Usage extends View {
 
   // ---------------------------------------------------------------- the layout
 
-  // The layout for the dialog's size (px at zoom 1, from the root's on_size_change): whether the
-  // charts sit side by side, whether the lower zone has three columns and the year one row, the
-  // calendar's pitch, the earlier weeks' width, and the heights of the charts and of the lower
-  // columns. When everything fits, the charts get what the lower columns leave over their least;
-  // when it doesn't, the charts fill the first screen with the zone "will it last" and the rest
-  // scrolls.
+  // The layout of the tab shown, for the dialog's size (px at zoom 1, from the root's
+  // on_size_change). Each tab fills the dialog, and scrolls when its least heights don't fit.
   fit(rv) {
     const W = this.dims?.width ?? 1280, H = this.dims?.height ?? 1040;
     const clamp = (v, a, b) => Math.max(a, Math.min(b, Math.round(v)));
-    const n = this.rulerRows(W - 2 * PAD).length;
-    const waitingH = this.reading().waiting.length * NAME_H;
-    const rulersH = n ? n * RULER_H + (n - 1) * RULER_GAP + waitingH : waitingH || NAME_H + 12;
-    const earlier = this.earlierGroups().length + this.earlierMonths().length > 0;
-    const yearOne = W >= YEAR_ONE_ROW;
-    const inner = W - 2 * PAD;
-    const calRoom = inner - YEAR_LABELS - (yearOne ? YEAR_GAP + RECORDS_W + (earlier ? YEAR_GAP + EARLIER_W_MIN : 0) : 0);
-    const pitch = clamp(Math.floor(calRoom / YEAR_WEEKS), PITCH_MIN, PITCH_MAX);
-    const calW = YEAR_LABELS + YEAR_WEEKS * pitch + 2 * CELL_GAP;
-    const earlierW = yearOne ? inner - calW - YEAR_GAP - RECORDS_W - YEAR_GAP : inner - RECORDS_W - YEAR_GAP;
-    const yearH = 1 + 10 + 15 + 7 * pitch + 5 + 14 + 10 + (yearOne ? 0 : 14 + 28 + 3 * ROW_H);
+    const inner = W - 2 * PAD, room = H - HEAD_H - TABS_H - (this.failed ? 36 : 0);
     const three = W >= THREE_COLUMNS;
+    // Limits: the chart gets what the rest leaves.
+    const groups = this.limitGroups(inner);
+    const rulersH = groups.list.reduce((a, { rows, waiting }, i) => a + (i ? MACHINE_TOP : 0) + (groups.named ? MACHINE_H : 0)
+      + rows.length * RULER_H + Math.max(0, rows.length - 1) * RULER_GAP + waiting.length * NAME_H, 0) || NAME_H + 12;
     const burn = this.burnLines();
     // Three limits sit side by side from WIDE_THREE; two from WIDE_CHARTS.
     const count = this.weekly().length;
-    const wideAt = count > 3 ? Infinity : count > 2 ? WIDE_THREE : WIDE_CHARTS;
+    const wideAt = count > 3 || (count > 1 && this.weekly().some((id) => this.reading().weeks[id].far)) ? Infinity : count > 2 ? WIDE_THREE : WIDE_CHARTS;
     const notes = this.reading().verdicts.length;
     const stackNotes = W < wideAt && notes > 1;
     const headlineH = !notes ? 0 : stackNotes ? STACKED_HEADLINE_H + (notes - 2) * STACKED_NOTE_H : HEADLINE_H;
-    const one = HEAD_H + headlineH + rulersH + (count ? CHART_FIXED + burnH(burn) : 0) + (this.failed ? 36 : 0);
-    const spare = H - one - 1 - TOOLBAR_H - yearH;
-    let chart, lower;
-    if (!count) {
-      chart = 0;
-      lower = clamp(spare, LOWER_MIN, LOWER_MAX);
-    } else if (three && spare >= CHART_MIN + LOWER_MIN) {
-      chart = clamp(spare - LOWER_MIN, CHART_MIN, CHART_MAX);
-      lower = clamp(spare - chart, LOWER_MIN, LOWER_MAX);
-    } else {
-      chart = clamp(H - one - 6, CHART_MIN, CHART_MAX - 20);
-      lower = LOWER_MIN;
-    }
-    // With four remote rows the minimum height still leaves four rows for
-    // Models. Let the body grow to keep that space for larger machine lists.
-    if (three) {
-      const boxes = (rv?.machines ?? []).filter(m => m.box !== null && !this.folds[`machine:${m.m || "here"}`]);
-      const warnings = this.dockerWarnings();
-      const extra = (this.snap?.machines?.length ?? 0) + boxes.length + warnings.length + (warnings.length ? 1 : 0);
-      lower = Math.max(lower, LOWER_MIN + (extra - 4) * ROW_H);
-    }
-    return { W, H, stackNotes, headlineH, wide: W >= wideAt, three, yearOne, pitch, earlierW, chart, lower, burn };
+    const chart = count ? clamp(room - 12 - headlineH - rulersH - CHART_FIXED - 14 - burnH(burn), CHART_MIN, CHART_MAX) : 0;
+    // Usage: the columns get what the toolbar and the bars leave.
+    const boxes = (rv?.machines ?? []).filter(m => m.box !== null && !this.folds[`machine:${m.m || "here"}`]);
+    const extra = (this.snap?.machines?.length ?? 0) + boxes.length;
+    const left = room - TOOLBAR_H - BARS_TOP - BARS_H - 16 - (rv?.older ? 19 : 0) - BARS_BOTTOM;
+    const lower = Math.max(clamp(left, LOWER_MIN, LOWER_MAX), three ? LOWER_MIN + (extra - 4) * ROW_H : 0);
+    // History.
+    const pitch = clamp(Math.floor((inner - YEAR_LABELS) / YEAR_WEEKS), PITCH_MIN, PITCH_MAX);
+    const earlierW = inner - RECORDS_W - YEAR_GAP;
+    return { W, stackNotes, headlineH, wide: W >= wideAt, three, pitch, earlierW, chart, lower, burn };
   }
 
   // Burning now's lines, the same for every chart: as many as the fuller agent has (its rows and
@@ -2613,7 +2721,7 @@ export default class Usage extends View {
         const d = { width: size.width / z, height: size.height / z };
         if (!this.dims || Math.abs(d.width - this.dims.width) > 1 || Math.abs(d.height - this.dims.height) > 1) { this.dims = d; cx.notify(); }
       })
-      .child(this.header(t));
+      .child(this.header(t)).child(this.tabRow(t));
     const body = v_flex().id("usage-body").flex_1().min_h(0).overflow_y_scroll();
     if (this.failed) {
       const hidden = this.hidden();
@@ -2641,22 +2749,26 @@ export default class Usage extends View {
       return root.child(body.child(list));
     }
     this.relink(cx);
+    this.followFar(cx);
     const rv = this.snap ? this.ensure(cx) : null;
     this.colors = this.palette(rv ?? this.snap?.ranges?.[this.range]);
     const range = RANGES.find((r) => r.id === this.range);
     const lay = this.fit(rv);
-    // Zone one: will it last.
-    if (lay.headlineH) body.child(this.headline(t, lay));
-    body.child(this.rulers(t));
-    if (lay.chart) body.child(this.charts(t, lay));
-    // Zone two: where it went. Three columns, or two with Models and Machines under them.
-    const two = v_flex().flex_none().pt(10).border_t(1).border_color(t.border).child(this.toolbar(t, rv, range, lay));
-    const top = h_flex().flex_none().h(lay.lower).child(this.projects(t, rv, lay)).child(this.middle(t, rv, lay));
-    if (lay.three) two.child(top.child(this.models(t, rv, lay)));
-    else two.child(top).child(h_flex().flex_none().items_start().pb(12).child(this.models(t, rv, lay)).child(this.machines(t, rv, false)));
-    body.child(two);
-    // Zone three: the year.
-    body.child(this.year(t, lay));
+    if (this.tab === "limits") {
+      if (lay.headlineH) body.child(this.headline(t, lay).mt(12));
+      body.child(this.rulers(t));
+      if (lay.chart) body.child(this.charts(t, lay));
+    } else if (!this.snap) {
+      body.child(div().px(PAD).py(16).text_color(t.muted).child(this.failed ? "" : "Reading transcripts…"));
+    } else if (this.tab === "usage") {
+      body.child(div().flex_none().pt(10).child(this.toolbar(t, rv, range)));
+      if (rv) body.child(div().flex_none().px(PAD).pt(BARS_TOP).pb(BARS_BOTTOM).child(this.bars(t, rv)));
+      const top = h_flex().flex_none().h(lay.lower).child(this.projects(t, rv, lay)).child(this.middle(t, rv, lay));
+      body.child(lay.three ? top.child(this.models(t, rv, lay)) : top);
+      if (!lay.three) body.child(h_flex().flex_none().items_start().pb(12).child(this.models(t, rv, lay)).child(this.machines(t, rv, false)));
+    } else {
+      body.child(this.year(t, lay));
+    }
     this.build(cx);
     return root.child(body);
   }

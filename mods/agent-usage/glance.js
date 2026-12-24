@@ -24,12 +24,13 @@ import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { layoutOptions, readTextFile, exec, home, theme, settings, layout, run, checking, agents, shared, setShared, window as app } from "herdr";
 import { fromCache, codexLast, codexPick, sampledCodexWeek, widgetRows, limitRows, widgetForecast, levelColor, dur } from "./limits.js";
-import { agentIcon, iconOf } from "./usage-icon.js";
+import { agentIcon } from "./usage-icon.js";
 import { QUOTA_AGENTS, quotaAgentsOn } from "./usage-agents.js";
 import { quotaPrefs, beginCheck, beginCodexCheck, POLL_SOURCES, settingsSources, mergeAgy, codexFiveHour } from "./subscriptions.js";
 import { WEEK_MS } from "./pace.js";
 import { runLocal } from "./local-run.js";
 import { sh } from "./sh.js";
+import TopFeed from "./top-feed.js";
 
 const usageOn = () => (shared("powertools.features") ?? layoutOptions()).agent_usage !== false;
 const CACHE = () => `${home()}/.claude/statusline/.usage-cache.json`;
@@ -41,14 +42,12 @@ const SIDE_ID = "usage-side", SIDE_H = 62, SIDE_H3 = 84, MAX_ROWS = 6;
 const AUTO_HEIGHT = "usage-side.autoHeight";
 const heightFor = rows => rows < 3 ? SIDE_H : SIDE_H3 + (Math.min(MAX_ROWS, rows) - 3) * 20;
 export const DASHBOARD_LIMITS = "agent-usage.limits";
-// What the tab row (my-tabs) draws, with the `feed` prop.
-const TOP_FEED = "agent-usage.top";
 const TICK = 60_000;
 const SLOW_POLL = 5 * 60_000;
 // The newest Codex session file of the last two day folders (<year>/<month>/<day>), and the last
 // lines of its tail with a reading (codexLast picks the newest that is no copy). The folder is the
 // script's argument, never part of its text.
-const CODEX_READ = `cd "$1" 2>/dev/null || exit 0
+export const CODEX_READ = `cd "$1" 2>/dev/null || exit 0
 set --
 for d in $(ls -d [0-9]*/[0-9]*/[0-9]* 2>/dev/null | sort | tail -n 2); do
   for f in "$d"/*.jsonl; do [ -f "$f" ] && set -- "$@" "$f"; done
@@ -140,7 +139,8 @@ export function publishLimits(s) {
 export default class Glance {
   init(cx, role, { onStart, hasDialog, bar = false, feed = false } = {}) {
     this.bar = bar;
-    this.feed = feed;
+    this.feed = feed ? new TopFeed(CODEX_READ) : null;
+    if (feed && !checking()) cx.timer.every(TICK, (cx) => cx.notify());
     this.role = role;
     this.onStart = onStart;
     this.hasDialog = hasDialog;
@@ -527,7 +527,10 @@ export default class Glance {
 
   render(cx) {
     const on = this.follow(cx);
-    if (this.feed) return this.publishTop(on);
+    if (this.feed) {
+      this.feed.publish(cx, on, on ? this.compactRows(Date.now()) : [], (x) => this.tip(x));
+      return div().size_0();
+    }
     if (!on) return div().size_0();
     const rows = this.shown ?? [];
     if (this.bar) return this.topBar(theme(), rows);
@@ -542,22 +545,6 @@ export default class Glance {
   }
 
   open() { run("mod.open", { name: "agent-usage" }); }
-
-  publishTop(on) {
-    const t = theme(), rows = this.shown ?? [];
-    const next = !on ? null : {
-      empty: this.allHidden ? "Limits hidden" : "No reading yet",
-      tip: rows.map((x) => this.tip(x)).join("\n"),
-      rows: rows.slice(0, 3).map((x) => ({
-        icon: iconOf(x.agent),
-        label: x.weekly ? `${x.label} week` : x.month ? `${x.label} month` : x.label,
-        pct: x.reset ? null : x.pct, even: x.even, old: Boolean(x.old || x.reset),
-        color: x.old ? t.dim : levelColor(x.level, t),
-      })),
-    };
-    if (!checking() && JSON.stringify(next) !== JSON.stringify(shared(TOP_FEED) ?? null)) setShared(TOP_FEED, next);
-    return div().size_0();
-  }
 
   // One line for the window's top row.
   topBar(t, rows) {
