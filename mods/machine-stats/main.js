@@ -24,7 +24,7 @@
 //   The collector also clears its figures when it starts and when it closes.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { machines, shared, setShared, theme, props, window, checking, layoutOptions, run } from "herdr";
+import { machines, shared, setShared, theme, props, window, checking, layoutOptions } from "herdr";
 import { detect, read, extras, EXTRA_RETRY_MS } from "./collect.js";
 import { shownKey } from "./parse.js";
 import { statsRow, statsSide, currentStats, STATS_KEY, HEARTBEAT_MS } from "./stats-row.js";
@@ -215,10 +215,7 @@ export default class MachineStats extends View {
         .child(h_flex().h(22).px(8).gap(7).items_center().text_size(11).text_color(t.dim)
           .child(svg(`mods/workspace-chrome/${k ? "server" : "monitor"}.svg`).size(13).flex_none())
           .child(div().flex_1().truncate().child(k ? (hidden ? alias.machine(k) : k) : "This computer"))
-          .children([statsSide(currentStats(value, k), t, { mod: MOD, compact: !!p.compact })].filter(Boolean))
-          .when(!k, (el) => el.child(div().id("open-agent-resources").px(5).rounded(4).flex_none().cursor_pointer().text_color(t.muted)
-            .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("CPU and memory of each agent")
-            .on_click(() => run("mod.open", { name: "agent-resources" })).child("Agents ›"))))
+          .children([statsSide(currentStats(value, k), t, { mod: MOD, compact: !!p.compact, id: k || "local" })].filter(Boolean)))
         .child(statsRow(currentStats(value, k), t, { machine: k || null, id: k || "local", compact: !!p.compact, namesHidden: hidden, mod: MOD }))));
   }
 }

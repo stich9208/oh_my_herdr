@@ -299,19 +299,25 @@ function card(s, t, { title, local, mod, namesHidden }) {
 const diskLabel = (s) => (s.more?.diskKind === "HDD" ? "HDD" : "SSD");
 
 /**
- * A machine's power and temperature, for the right end of its header line: "⚡18W 🌡35°", or
- * null when the machine tells neither. `t` is theme(); `mod` is the folder the icons are in.
+ * A machine's power, temperature and battery, for the right end of its header line: "⚡18W 🌡35° 🔋48%",
+ * or null when the machine tells none. `t` is theme(); `mod` is the folder the icons are in.
  */
-export function statsSide(s, t, { mod = "machine-stats", compact = false } = {}) {
-  if (!s || (s.watts == null && s.temp == null)) return null;
+export function statsSide(s, t, { mod = "machine-stats", compact = false, id = "local" } = {}) {
+  if (!s || (s.watts == null && s.temp == null && s.battery == null)) return null;
   const size = compact ? SIZE_COMPACT : SIZE;
   const ink = s.error ? t.dim : t.muted;
   const item = (name, text) => h_flex().flex_none().gap(2).items_center()
     .child(icon(mod, name).size(size).text_color(t.dim))
     .child(div().text_color(ink).child(text));
+  const low = s.battery != null && !s.plugged && Math.round(s.battery) <= 20 && !s.error;
+  const battery = () => h_flex().id(`battery-${id}`).flex_none().gap(3).items_center()
+    .tooltip(s.plugged ? ["Plugged in", s.batteryState].filter(Boolean).join(", ") : "On battery")
+    .child(icon(mod, s.plugged ? "plug" : "battery").size(size + 2).text_color(low ? t.ansi13 : s.plugged ? t.ansi2 : t.dim))
+    .child(div().text_color(low ? t.ansi13 : ink).child(`${int(s.battery)}%`));
   return h_flex().flex_none().gap(6).items_center().text_size(size)
     .when(s.watts != null, (el) => el.child(item("power", `${int(s.watts)}W`)))
-    .when(s.temp != null, (el) => el.child(item("temp", `${int(s.temp)}°`)));
+    .when(s.temp != null, (el) => el.child(item("temp", `${int(s.temp)}°`)))
+    .when(s.battery != null, (el) => el.child(battery()));
 }
 
 /**

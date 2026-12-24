@@ -39,6 +39,8 @@ Darwin)
     diskutil info "$vol" 2>/dev/null | awk -F': *' '/Solid State/{print "disk_kind=" ($2 ~ /Yes/ ? "SSD" : "HDD"); exit}'
   fi
   sysctl -n kern.boottime 2>/dev/null | awk -v now="$(date +%s)" '{gsub(",", "", $4); if ($4 > 0) printf "uptime=%.0f\n", now - $4}'
+  pmset -g batt 2>/dev/null | awk '/AC Power/{p=1} /InternalBattery/{if (match($0, /[0-9]+%/)) b=substr($0, RSTART, RLENGTH-1); split($0, s, "; *"); st=s[2]}
+    END{if (b != "") printf "battery=%s\nplugged=%d\nbattery_state=%s\n", b, p, st}'
   if command -v macmon >/dev/null 2>&1; then
     echo "macmon=$(macmon pipe -s 1 -i 400 2>/dev/null | head -1)"
   else
@@ -376,6 +378,7 @@ export function parseSh(text) {
   const out = {
     os: kv.os ?? null, cpu: clamp(num(kv.cpu)), gpu: clamp(num(kv.gpu)), ram: clamp(num(kv.ram)), disk: clamp(num(kv.disk)),
     cpuW: num(kv.cpu_power), gpuW: num(kv.gpu_power),
+    battery: clamp(num(kv.battery)), plugged: kv.plugged === "1", batteryState: kv.battery_state || null,
   };
   const more = {
     ...emptyMore(),
@@ -664,7 +667,7 @@ export function shownKey(s) {
   if (!s) return "";
   const r = (v) => (v == null ? "" : Math.round(v));
   // The card draws a failed read's message too (not while names are hidden).
-  return [s.os, r(s.cpu), r(s.gpu), r(s.ram), r(s.disk), r(s.temp), s.tempFrom, r(s.watts), s.wattsFrom, r(s.cpuW), r(s.gpuW), s.error ?? "", moreKey(s.more)].join("|");
+  return [s.os, r(s.cpu), r(s.gpu), r(s.ram), r(s.disk), r(s.temp), s.tempFrom, r(s.watts), s.wattsFrom, r(s.cpuW), r(s.gpuW), r(s.battery), s.plugged, s.batteryState, s.error ?? "", moreKey(s.more)].join("|");
 }
 
 // The hover card's figures, as coarse as it draws them (stats-row.js): a core's bar in its 14 px,
