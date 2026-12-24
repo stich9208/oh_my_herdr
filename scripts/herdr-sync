@@ -12,6 +12,57 @@ fi
 
 cd "$REPO"
 
+# --all: sync this Mac, then every other Mac connected in Herdr.
+# Exit 3: this Mac is synced, but at least one other was skipped or failed.
+if [[ "${1:-}" == "--all" ]]; then
+  SELF="$REPO/scripts/herdr-sync"
+  HC="${HERDR_SYNC_HC:-$HOME/.local/bin/hc}"
+  last_line() { tail -n 1 | sed 's/^OK: *//'; }
+
+  local_out="$("$SELF")" || { code=$?; [[ -n "$local_out" ]] && echo "$local_out" >&2; exit "$code"; }
+  summary="이 PC: $(last_line <<< "$local_out")"
+  machines=""
+  [[ -x "$HC" ]] && machines="$("$HC" machine ls --json 2>/dev/null | python3 -c '
+import json, sys
+for m in json.load(sys.stdin)["machines"]:
+    print(m["name"], m["state"], sep="\t")
+' 2>/dev/null || true)"
+
+  problems=0
+  remote_pushed=0
+  while IFS=$'\t' read -r name state; do
+    [[ -n "$name" ]] || continue
+    if [[ "$state" != "connected" ]]; then
+      summary+=" / $name: 연결 안 됨, 건너뜀"
+      problems=1
+      continue
+    fi
+    if out="$("$HC" exec --on "$name" --timeout 60 -- sh -c 'export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; [ -x "$HOME/.local/bin/herdr-sync" ] || exit 127; exec "$HOME/.local/bin/herdr-sync"' 2>&1 < /dev/null)"; then
+      result="$(last_line <<< "$out")"
+      summary+=" / $name: $result"
+      case "$result" in *보내기*|*업로드*) remote_pushed=1 ;; esac
+    else
+      code=$?
+      problems=1
+      if [[ "$code" -eq 127 ]]; then
+        summary+=" / $name: 동기화 미설치, 건너뜀"
+      else
+        summary+=" / $name: 실패 ($(last_line <<< "$out"))"
+      fi
+    fi
+  done <<< "$machines"
+
+  # Another Mac sent changes of its own: bring them here too.
+  if [[ "$remote_pushed" -eq 1 ]]; then
+    local_out="$("$SELF")" || exit $?
+    summary+=" / 이 PC: $(last_line <<< "$local_out")"
+  fi
+
+  echo "OK: $summary"
+  [[ "$problems" -eq 0 ]] || exit 3
+  exit 0
+fi
+
 # Ensure JSON files remain valid before committing
 validate_json() {
   python3 - "$REPO" << 'PY'
@@ -95,6 +146,8 @@ fi
 
 # Also ensure active layout is reloaded cleanly if there were updates
 if [[ "$pulled" -gt 0 && -x "$HOME/.local/bin/herdr-app" ]]; then
+  # The app watches the links, not the files behind them.
+  find "$APP_HOME/mods" "$APP_HOME/layouts" -maxdepth 1 -type l -exec touch -h {} + 2>/dev/null || true
   "$HOME/.local/bin/herdr-app" do layout.switch --name my-main >/dev/null 2>&1 || true
 fi
 

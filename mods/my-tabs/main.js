@@ -2,11 +2,14 @@ import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { Button, h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, checking, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings } from "herdr";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
+import { cleanOrder, dropAt, mergeOrder } from "./order.js";
 
 
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
 const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
 const TAB_HEIGHT = 35;
+const ORDER = "my-tabs.order", USAGE = "agent-usage.top";
+const DRAG_START = 5;
 
 // A tab Herdr named (unnamed, or after its program) follows its agent's live
 // title, as the agents list does; a name the person gave stays.
@@ -62,6 +65,9 @@ export default class Tabs extends View {
     this.swipe = { acc: 0, steps: 0, at: 0, last: 0 };
     this.shown = [];
     this.widths = new Map();
+    this.drag = null;       // { id, startX, startLeft, order, slotLeft, left, moved }
+    this.dragged = false;   // the click that ends a drag opens nothing
+    this.itemWidths = {};
     this.edges = { left: [], right: [] };
   }
 
@@ -90,6 +96,34 @@ export default class Tabs extends View {
       x += w;
     }
     return { left, right };
+  }
+
+  grabItem(id, x) {
+    const order = this.topItems;
+    const before = order.slice(0, order.indexOf(id));
+    const startLeft = before.reduce((sum, item) => sum + (this.itemWidths[item] ?? 0), 0);
+    this.dragged = false;
+    this.drag = { id, startX: x / settings().zoom, startLeft, order, slotLeft: startLeft, left: startLeft, moved: false };
+  }
+
+  dragItem(x, cx) {
+    const d = this.drag;
+    const by = x / settings().zoom - d.startX;
+    if (!d.moved && Math.abs(by) < DRAG_START) return;
+    d.moved = this.dragged = true;
+    const total = d.order.reduce((sum, item) => sum + (this.itemWidths[item] ?? 0), 0);
+    d.left = Math.max(0, Math.min(total - (this.itemWidths[d.id] ?? 0), d.startLeft + by));
+    Object.assign(d, dropAt(d.order, this.itemWidths, d.id, d.left));
+    cx.notify();
+  }
+
+  dropItem(cx, keep) {
+    const d = this.drag;
+    this.drag = null;
+    if (!d?.moved) return;
+    if (keep) setShared(ORDER, mergeOrder(cleanOrder(shared(ORDER)), d.order));
+    cx.timer.after(50, () => { this.dragged = false; });
+    cx.notify();
   }
 
   savePanel(space, value) {
@@ -251,8 +285,12 @@ export default class Tabs extends View {
     const captionWidth = w?.buttons && compact ? 3 * 20 + 2 * 4 : captions;
     const tabRoom = rowWidth - left - right - restore - captionWidth - 28;
     // Keep room for the active tab before giving any of it to the panels.
-    const panelWidths = (enabled.includes("files") ? 64 : 0) + (enabled.includes("changes") ? 56 : 0) + (enabled.includes("database") ? 100 : 0);
-    const iconWidths = enabled.length * 32;
+    const usage = shared(USAGE) ?? null;
+    const usageRows = usage?.rows ?? [];
+    const usageWidth = !usage ? 0 : usageRows.length > 1 ? 18 + usageRows.length * 56 : 200;
+    const usageIconWidth = !usage ? 0 : usageRows.length ? 18 + usageRows.length * 56 : 120;
+    const panelWidths = (enabled.includes("files") ? 64 : 0) + (enabled.includes("changes") ? 56 : 0) + (enabled.includes("database") ? 100 : 0) + usageWidth;
+    const iconWidths = enabled.length * 32 + usageIconWidth;
     const panelLabels = tabRoom >= 110 + panelWidths;
     const panelIcons = panelLabels || tabRoom >= 110 + iconWidths;
     const tabWidth = tabRoom - (panelLabels ? panelWidths : panelIcons ? iconWidths : 0);
@@ -336,10 +374,41 @@ export default class Tabs extends View {
     const panelButton = (id, label, icon) => {
       const on = panel && !panel.hidden && body?.active === id;
       return h_flex().id(`panel-${id}`).h(28).px(9).gap(6).flex_none().items_center().rounded(7)
-        .accessibility_label(label).when(!panelLabels, el => el.tooltip(label))
+        .accessibility_label(label).when(!panelLabels && !this.drag?.moved, el => el.tooltip(label))
         .text_size(12.5).when(on, el => el.bg(t.selected)).text_color(on ? t.foreground : t.muted)
-        .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
-        .on_click((_e, cx) => this.choosePanel(space, on ? null : id, cx)).child(svg(icon).size(14)).when(panelLabels, el => el.child(label));
+        .hover(s => s.bg(t.hover))
+        .on_click((_e, cx) => { if (!this.dragged) this.choosePanel(space, on ? null : id, cx); }).child(svg(icon).size(14)).when(panelLabels, el => el.child(label));
+    };
+    const usageButton = () => {
+      const el = h_flex().id("usage-bar").h(28).px(9).gap(10).flex_none().items_center().rounded(7).text_size(12.5)
+        .hover(s => s.bg(t.hover)).accessibility_label("Agent usage")
+        .on_click(() => { if (!this.dragged) run("mod.open", { name: "agent-usage" }); });
+      if (!usageRows.length) return el.child(div().text_color(t.dim).child(usage.empty));
+      if (!this.drag?.moved) el.tooltip(usage.tip);
+      const pct = x => Math.max(0, Math.min(100, x));
+      return el.children(usageRows.map(x => h_flex().flex_none().gap(6).items_center()
+        .child((x.icon.tint ? svg(x.icon.path).text_color(t.foreground) : image(x.icon.path)).size(13).flex_none())
+        .when(usageRows.length === 1 && panelLabels, d => d.child(div().text_color(t.muted).child(x.label))
+          .when(x.pct !== null, d => d.child(div().relative().w(48).h(4).flex_none().rounded(2).bg(t.hover)
+            .child(div().absolute().left(0).top(0).h_full().w(`${pct(x.pct)}%`).rounded(2).bg(x.color))
+            .child(div().absolute().left(`${pct(x.even)}%`).top(-2).w(2).h(8).ml(-1).bg(x.old ? t.dim : t.foreground)))))
+        .child(div().font_semibold().text_color(x.old ? t.dim : t.foreground).child(x.pct === null ? "—" : `${x.pct}%`))));
+    };
+    const topItem = {
+      files: () => panelButton("files", "Files", "mods/files/file.svg"),
+      changes: () => panelButton("changes", "Git", "mods/changes/changes.svg"),
+      database: () => panelButton("database", "Databases", "mods/database-explorer/database.svg"),
+      usage: usageButton,
+    };
+    this.topItems = !panelIcons ? [] : cleanOrder(shared(ORDER)).filter(id => id === "usage" ? usage : enabled.includes(id));
+    const drag = this.drag?.moved && this.drag.order.length === this.topItems.length ? this.drag : null;
+    const topSlot = id => {
+      const held = drag?.id === id;
+      return div().id(`top-${id}`).flex_none().cursor_pointer()
+        .on_size_change(({ width }) => { this.itemWidths[id] = width / settings().zoom; })
+        .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.grabItem(id, e.position.x); })
+        .when(held, el => el.relative().left(drag.left - drag.slotLeft).rounded(7).bg(t.raised))
+        .child(topItem[id]());
     };
     const windowIcon = name => svg(`mods/tabs/win-${name}.svg`).size(windows && !compact ? 16 : 14);
     const captionSize = compact ? 20 : windows ? 28 : 22;
@@ -349,7 +418,12 @@ export default class Tabs extends View {
         this.rowWidth = width;
         cx.notify();
       })
-      .on_window_mouse_move(e => { if (e.pressed_button !== "left") this.pressed = null; })
+      .on_window_mouse_move((e, cx) => {
+        const held = e.pressed_button === "left";
+        if (!held) this.pressed = null;
+        if (this.drag) held ? this.dragItem(e.position.x, cx) : this.dropItem(cx, false);
+      })
+      .on_window_mouse_up("left", (_e, cx) => this.dropItem(cx, true))
       .on_mouse_up("left", () => { this.pressed = null; })
       .on_scroll_wheel((e, cx) => { this.wheel(e); this.measure(cx); })
       .when(Boolean(sidebar?.hidden), el => el.child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
@@ -369,9 +443,7 @@ export default class Tabs extends View {
         .child(button("tab-new", svg("mods/workspace-chrome/plus.svg").size(15), "New tab", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }))))
       .child(div().flex_1())
       .child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
-        .when(panelIcons && enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
-        .when(panelIcons && enabled.includes("changes"), el => el.child(panelButton("changes", "Git", "mods/changes/changes.svg")))
-        .when(panelIcons && enabled.includes("database"), el => el.child(panelButton("database", "Databases", "mods/database-explorer/database.svg")))
+        .children((drag?.order ?? this.topItems).map(topSlot))
         .when(w?.buttons, el => el.child(h_flex().ml(compact ? 0 : 16).gap(compact ? 4 : 8).flex_none()
           .child(button("minimize", windowIcon("min"), "Minimize", () => run("window.minimize"), !windows, captionSize))
           .child(button("maximize", windowIcon(w.maximized ? "restore" : "max"), w.maximized ? "Restore" : "Maximize", () => run("window.maximize"), !windows, captionSize))

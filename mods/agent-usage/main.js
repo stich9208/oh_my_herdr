@@ -402,7 +402,7 @@ export default class Usage extends View {
     if (role === "side") {
       sidebar = this.glance = new Glance();
       this.glance.init(cx, role, {
-        bar: p.bar === true,
+        bar: p.bar === true, feed: p.feed === true,
         onStart: () => compact?.releasePoll(),
         hasDialog: () => sidebar === this.glance && compact?.currentMode(),
       });

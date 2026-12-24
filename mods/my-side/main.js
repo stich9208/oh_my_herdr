@@ -76,13 +76,15 @@ export default class SheetSide extends View {
     cx.spawn(async (cx) => {
       try {
         const script = `${home()}/.local/bin/herdr-sync`;
-        const res = await exec(script, [], { timeout: 60000 });
+        const res = await exec(script, ["--all"], { timeout: 200000 });
         const out = (res.stdout || "").trim();
         const err = (res.stderr || "").trim();
         if (res.code === 0) {
           const msg = out.split("\n").pop()?.replace(/^OK:\s*/, "") || "동기화 완료";
-          const level = msg.includes("최신 상태") ? "info" : "success";
-          notify({ title: "Herdr Sync", body: msg, level, timeout: 4000 });
+          const level = /완료/.test(msg) ? "success" : "info";
+          notify({ title: "Herdr Sync", body: msg, level, timeout: 6000 });
+        } else if (res.code === 3) {
+          notify({ title: "Herdr Sync: 일부만 완료", body: out.split("\n").pop()?.replace(/^OK:\s*/, "") || err, level: "warning", timeout: 10000 });
         } else if (res.code === 2) {
           notify({ title: "Herdr Sync 충돌", body: err || out || "양쪽에서 같은 파일이 수정되었습니다.", level: "warning", timeout: 8000 });
         } else {

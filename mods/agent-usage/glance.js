@@ -24,7 +24,7 @@ import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { layoutOptions, readTextFile, exec, home, theme, settings, layout, run, checking, agents, shared, setShared, window as app } from "herdr";
 import { fromCache, codexLast, codexPick, sampledCodexWeek, widgetRows, limitRows, widgetForecast, levelColor, dur } from "./limits.js";
-import { agentIcon } from "./usage-icon.js";
+import { agentIcon, iconOf } from "./usage-icon.js";
 import { QUOTA_AGENTS, quotaAgentsOn } from "./usage-agents.js";
 import { quotaPrefs, beginCheck, beginCodexCheck, POLL_SOURCES, settingsSources, mergeAgy, codexFiveHour } from "./subscriptions.js";
 import { WEEK_MS } from "./pace.js";
@@ -41,6 +41,8 @@ const SIDE_ID = "usage-side", SIDE_H = 62, SIDE_H3 = 84, MAX_ROWS = 6;
 const AUTO_HEIGHT = "usage-side.autoHeight";
 const heightFor = rows => rows < 3 ? SIDE_H : SIDE_H3 + (Math.min(MAX_ROWS, rows) - 3) * 20;
 export const DASHBOARD_LIMITS = "agent-usage.limits";
+// What the tab row (my-tabs) draws, with the `feed` prop.
+const TOP_FEED = "agent-usage.top";
 const TICK = 60_000;
 const SLOW_POLL = 5 * 60_000;
 // The newest Codex session file of the last two day folders (<year>/<month>/<day>), and the last
@@ -136,8 +138,9 @@ export function publishLimits(s) {
 }
 
 export default class Glance {
-  init(cx, role, { onStart, hasDialog, bar = false } = {}) {
+  init(cx, role, { onStart, hasDialog, bar = false, feed = false } = {}) {
     this.bar = bar;
+    this.feed = feed;
     this.role = role;
     this.onStart = onStart;
     this.hasDialog = hasDialog;
@@ -523,7 +526,9 @@ export default class Glance {
   }
 
   render(cx) {
-    if (!this.follow(cx)) return div().size_0();
+    const on = this.follow(cx);
+    if (this.feed) return this.publishTop(on);
+    if (!on) return div().size_0();
     const rows = this.shown ?? [];
     if (this.bar) return this.topBar(theme(), rows);
     if (this.rowCount !== rows.length && !checking()) {
@@ -537,6 +542,22 @@ export default class Glance {
   }
 
   open() { run("mod.open", { name: "agent-usage" }); }
+
+  publishTop(on) {
+    const t = theme(), rows = this.shown ?? [];
+    const next = !on ? null : {
+      empty: this.allHidden ? "Limits hidden" : "No reading yet",
+      tip: rows.map((x) => this.tip(x)).join("\n"),
+      rows: rows.slice(0, 3).map((x) => ({
+        icon: iconOf(x.agent),
+        label: x.weekly ? `${x.label} week` : x.month ? `${x.label} month` : x.label,
+        pct: x.reset ? null : x.pct, even: x.even, old: Boolean(x.old || x.reset),
+        color: x.old ? t.dim : levelColor(x.level, t),
+      })),
+    };
+    if (!checking() && JSON.stringify(next) !== JSON.stringify(shared(TOP_FEED) ?? null)) setShared(TOP_FEED, next);
+    return div().size_0();
+  }
 
   // One line for the window's top row.
   topBar(t, rows) {

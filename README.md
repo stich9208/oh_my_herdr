@@ -19,5 +19,7 @@ git clone git@github-personal:stich9208/oh_my_herdr.git ~/oh_my_herdr
 ## Bidirectional sync
 Click the **Sync** button in the bottom-left sidebar footer, or run:
 ```bash
-herdr-sync
+herdr-sync --all
 ```
+This syncs this Mac with GitHub, then runs the same sync on every other Mac connected in Herdr.
+`herdr-sync` alone syncs only this Mac.
