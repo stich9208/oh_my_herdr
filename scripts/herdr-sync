@@ -52,7 +52,6 @@ done
 
 validate_json
 
-host="$(scutil --get LocalHostName 2>/dev/null || hostname -s)"
 committed=0
 pushed=0
 pulled=0
@@ -60,7 +59,7 @@ pulled=0
 # Stage and commit local changes first
 git add -A
 if ! git diff --cached --quiet; then
-  git commit -m "sync(${host}): $(date '+%Y-%m-%d %H:%M:%S')" >/dev/null
+  git commit -m "sync: $(date '+%Y-%m-%d %H:%M:%S')" >/dev/null
   committed=1
 fi
 
