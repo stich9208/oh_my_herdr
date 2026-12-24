@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Open a Herdr terminal (or workspace folder) in a standalone terminal window.
+# Usage:
+#   herdr-open-terminal --terminal <hc_addr> [--title <name>]
+#   herdr-open-terminal --folder <dir> [--title <name>]
+
+HC_BIN="${HERDR_HC_BIN:-$HOME/.local/bin/hc}"
+TERMINAL_ID=""
+FOLDER=""
+TITLE="Herdr"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --terminal)
+      TERMINAL_ID="${2:-}"
+      shift 2
+      ;;
+    --folder)
+      FOLDER="${2:-}"
+      shift 2
+      ;;
+    --title)
+      TITLE="${2:-Herdr}"
+      shift 2
+      ;;
+    *)
+      if [[ -z "$TERMINAL_ID" ]]; then
+        TERMINAL_ID="$1"
+      fi
+      shift
+      ;;
+  esac
+done
+
+if [[ -z "$TERMINAL_ID" && -z "$FOLDER" ]]; then
+  echo "Usage: herdr-open-terminal --terminal <id> [--title <name>] | --folder <path>" >&2
+  exit 1
+fi
+
+if [[ -n "$TERMINAL_ID" && ! -x "$HC_BIN" ]]; then
+  echo "ERROR: hc binary not found at $HC_BIN" >&2
+  exit 1
+fi
+
+open_ghostty() {
+  if [[ -n "$TERMINAL_ID" ]]; then
+    open -na Ghostty.app --args \
+      --title="$TITLE" \
+      --window-save-state=never \
+      --quit-after-last-window-closed=true \
+      -e "$HC_BIN" attach "$TERMINAL_ID"
+  else
+    open -na Ghostty.app --args \
+      --title="$TITLE" \
+      --window-save-state=never \
+      --quit-after-last-window-closed=true \
+      --working-directory="$FOLDER"
+  fi
+}
+
+open_macos_terminal() {
+  local cmd
+  if [[ -n "$TERMINAL_ID" ]]; then
+    printf -v cmd '%q attach %q' "$HC_BIN" "$TERMINAL_ID"
+  else
+    printf -v cmd 'cd %q' "$FOLDER"
+  fi
+  osascript -e 'on run argv' \
+    -e 'tell application "Terminal"' \
+    -e 'do script (item 1 of argv)' \
+    -e 'activate' \
+    -e 'end tell' \
+    -e 'end run' "$cmd" >/dev/null
+}
+
+APP="${HERDR_TERMINAL_APP:-auto}"
+if [[ "$APP" == "auto" ]]; then
+  if [[ -d "/Applications/Ghostty.app" ]]; then
+    APP="ghostty"
+  else
+    APP="terminal"
+  fi
+fi
+
+case "$APP" in
+  ghostty)
+    open_ghostty
+    ;;
+  terminal)
+    open_macos_terminal
+    ;;
+  *)
+    echo "ERROR: unsupported HERDR_TERMINAL_APP=$APP (use auto, ghostty, or terminal)" >&2
+    exit 1
+    ;;
+esac
+
+if [[ -n "$TERMINAL_ID" ]]; then
+  echo "OK: ${TITLE} (${TERMINAL_ID})을 새 터미널 창으로 열었습니다."
+else
+  echo "OK: ${TITLE} 폴더를 새 터미널 창으로 열었습니다."
+fi

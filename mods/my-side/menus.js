@@ -1,6 +1,6 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { closeOverlay, exec, keys, machines, openOverlay, panes, props, run, setShared, shared, spaces, window } from "herdr";
+import { closeOverlay, exec, home, keys, machines, notify, openOverlay, panes, props, run, setShared, shared, spaces, window } from "herdr";
 import { coreMachines, DEFAULT_COLOR, PALETTE, markFill, place } from "./spaces.js";
 
 export function formatShortcut(keys, mac) {
@@ -121,8 +121,37 @@ export class SidebarMenu {
         ...(action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }),
         props: { space: id, action } });
     } });
+    const openInTerminal = () => {
+      const space = spaces().find(s => s.id === id);
+      if (!space) { closeOverlay(props().overlay); return; }
+      const allPanes = panes();
+      const tabIds = new Set((space.tabs ?? []).map(t => t.id));
+      const activeTab = (space.tabs ?? []).find(t => t.active) ?? space.tabs?.[0];
+      const targetPane = (activeTab && (
+        allPanes.find(p => p.tab === activeTab.id && p.terminal && p.focused)
+        ?? allPanes.find(p => p.tab === activeTab.id && p.terminal)
+      )) ?? allPanes.find(p => tabIds.has(p.tab) && p.terminal);
+      const title = space.name || "Herdr";
+      const args = targetPane?.terminal
+        ? ["--terminal", targetPane.terminal, "--title", title]
+        : (!space.machine && space.folder ? ["--folder", space.folder, "--title", title] : null);
+      if (!args) {
+        notify({ title: "Open in Terminal", body: "이 워크스페이스에 연결할 터미널이 없습니다.", level: "warning", timeout: 4000 });
+        closeOverlay(props().overlay);
+        return;
+      }
+      exec(`${home()}/.local/bin/herdr-open-terminal`, args, { timeout: 15000 }).then((res) => {
+        if (res.code !== 0) {
+          notify({ title: "Open in Terminal 실패", body: (res.stderr || res.stdout || "").trim() || `종료 코드 ${res.code}`, level: "error", timeout: 6000 });
+        }
+      }).catch((e) => {
+        notify({ title: "Open in Terminal 실패", body: String(e), level: "error", timeout: 6000 });
+      });
+      closeOverlay(props().overlay);
+    };
     return [
       command("Rename", "square-pen", "space.rename"),
+      { label: "Open in Terminal", icon: "terminal", action: openInTerminal },
       ...(this.git ? [worktree("New worktree", "new"), worktree("Open worktree", "open")] : []),
       ...(this.git === "linked" ? [worktree("Remove worktree", "remove")] : []),
       { label: "Color", icon: "circle-check", action: () => { this.colors = !this.colors; this.colorAt = -1; } },

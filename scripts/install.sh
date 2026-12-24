@@ -59,9 +59,10 @@ for d in "$REPO"/mods/*; do
   link_item "$d" "$APP_HOME/mods/$(basename "$d")"
 done
 
-# Link herdr-sync CLI
+# Link CLI helpers
 mkdir -p "$BIN_DIR"
 ln -sfn "$REPO/scripts/herdr-sync" "$BIN_DIR/herdr-sync"
+ln -sfn "$REPO/scripts/herdr-open-terminal" "$BIN_DIR/herdr-open-terminal"
 
 if [[ "$backed_up" -eq 1 ]]; then
   echo "Backup saved to: $BACKUP"
